@@ -1,11 +1,23 @@
-# Security Operations AI — V2 validated development milestone
+# Security Operations AI — V3 deterministic hybrid development milestone
 
 A security-services AI assistant with FastAPI, React, LangGraph, MariaDB
 Text-to-SQL, document retrieval, spreadsheet analysis, and conversation memory.
 Based on the owner's existing security-company assistant source. This is a
 **development checkpoint, not a production-certified release**.
 
-## V2 changes
+## V3 changes
+
+- Compositional semantic metric recognition, permission-filtered metric
+  compiler, explicit fact-grain FK routes and zero/NULL policies.
+- Verified result-frame coverage, unique grain keys and safe fallback
+  relationship/status/output-contract checks.
+- Database answers rendered locally; translated intent with multilingual
+  responses and bounded correction. No raw database result rows are sent to
+  the LLM response writer.
+- One thousand populated synthetic compiler regression cases and a resumable
+  private live audit utility. See [V3 design and limitations](docs/v3_accuracy.md).
+
+## V2 foundation
 
 - Schema-only catalog reconciled against the supplied DDL: 100 tables,
   159 foreign-key constraints. No business database rows are included.
@@ -41,7 +53,7 @@ evaluation outputs out of this public repository.
 After installing dependencies, reproduce the offline checks:
 
 ```bash
-bash scripts/verify_v2.sh --dump /private/path/to/business_dump.sql --as-of 2026-12-29
+bash scripts/verify_v3.sh --dump /private/path/to/business_dump.sql --as-of 2026-12-29
 ```
 
 See the [100-question challenge and scorer](benchmark/README.md) and
@@ -52,6 +64,6 @@ Pipeline replay: 120/120 (injected SQL plus mocked translation), not model
 accuracy. Schema linking and English database routing cover all 100 challenge
 questions, which were used to tune the system.
 
-The live LLM/MariaDB and actual document corpus have not been evaluated.
+The V2 and V3 Text-to-SQL live audits use a private restored MariaDB snapshot; see [V3 audit summary](docs/v3_accuracy.md). Actual document corpus and full authenticated deployment have not been re-evaluated.
 The client SQL role is denied until verified customer-level row scoping is
 implemented. See [current limitations](docs/known_limitations.md).

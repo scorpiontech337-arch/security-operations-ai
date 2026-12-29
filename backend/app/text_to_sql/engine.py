@@ -39,6 +39,9 @@ from app.text_to_sql.linking import link_schema, tokenize
 from app.text_to_sql.plan import PlanAndSQL, QueryPlan
 from app.text_to_sql.validator import validate_sql
 from app.text_to_sql.relational import Compiler, PlanError, RelationalCatalog
+from app.text_to_sql.metrics import MetricCompiler, metric_prompt
+from app.text_to_sql.intent_metrics import recognize
+from app.text_to_sql import semantic_guard
 from app.workflows.language import detect_language, expand_roman_urdu
 
 MAX_CORRECTIONS = 2
@@ -169,6 +172,7 @@ class TextToSQLEngine:
         examples: list[dict],
         correction: str | None = None,
         sample_values: str = "",
+        metric_instructions: str = "",
     ) -> list[dict]:
         defs = "\n".join(
             f"- [{d['provenance']}] {d['term']}: {d['definition']} (SQL: {d['sql_hint']})"
@@ -204,20 +208,18 @@ class TextToSQLEngine:
             "below; never invent tables, columns or status values; for counts of "
             "people use COUNT(*) or COUNT(DISTINCT user_id) as the definition "
             "requires. The sql field must ALWAYS be a concrete SELECT string "
-            "unless needs_clarification is true — never return sql as null. "
+            "unless needs_clarification is true or a valid metric_plan is supplied — never return sql as null. "
             "People and sites are identified by their name columns (users.name, "
             "sites.name): when a question names a person or site, match it with "
             "= on the name column using the representative values below; do NOT "
-            "ask for clarification about such a name. For group-by counts "
-            "per person/site/customer, SELECT only the name column and the "
-            "count, INNER JOIN the dimension table, and exclude groups with "
-            "zero count unless the question explicitly asks to include "
-            "them; never add id columns the question did not ask for. "
+            "ask for clarification about such a name. For group-by queries preserve each requested population when the question says EACH/EVERY/ALL or compares metrics; use a dimension-driven LEFT JOIN and independent fact-grain aggregates. Use zero for missing COUNT/SUM, NULL for undefined AVG. For list/ranking or explicitly qualifying populations do not add nonmatching groups. For explicit output contracts return exactly requested IDs/aliases/order. Never assume a status filter not requested or required by a confirmed definition. MariaDB does not support FULL OUTER JOIN: use UNION of keys and LEFT JOIN independent aggregates. Never join unrelated tables merely because their numeric IDs look alike. "
+            "Without an explicit output contract use meaningful names for human-readable lists; if each dimension is requested use its complete population. "
             "If the question is "
             "materially ambiguous, set needs_clarification=true with a short "
             "clarification question and an empty sql string."
         )
         if role == Role.admin:
+            system += metric_instructions
             system += (
                 " Optional strict deterministic SQL path: for simple relational queries, "
                 "return relational_plan alongside sql. Its structure is "
@@ -328,7 +330,7 @@ class TextToSQLEngine:
                 verified = False
                 checks.append("plan asked for distinct count, SQL has no DISTINCT")
         if len(result.rows) == 0:
-            checks.append("empty result: execution succeeded, this is a genuine zero/empty result, not a failure")
+            checks.append("empty result: execution succeeded; absence of rows alone does not establish semantic correctness")
         if len(set(result.columns)) != len(result.columns):
             verified = False
             checks.append("duplicate result column aliases")
@@ -338,7 +340,7 @@ class TextToSQLEngine:
         if result.truncated:
             verified = False
             checks.append("result was truncated at the row cap; answer may be incomplete")
-        return {"verified": verified, "checks": checks, "row_count": result.row_count}
+        return {"verified": verified, "checks": checks, "row_count": result.row_count, "assurance": "structural_only"}
 
     @staticmethod
     def _summarize(plan: QueryPlan, result) -> str:
@@ -411,6 +413,9 @@ class TextToSQLEngine:
                     {"role":"user","content":question}])
                 linking_question = translated["choices"][0]["message"]["content"].strip() or linking_question
                 self._llm_calls += 1
+                self._model_used = translated.get("model") or self._model_used
+                self._prompt_tokens += int((translated.get("usage") or {}).get("prompt_tokens") or 0)
+                self._completion_tokens += int((translated.get("usage") or {}).get("completion_tokens") or 0)
             except (AppError, KeyError, IndexError, TypeError):
                 pass
         if any(x in linking_question.casefold() for x in ("password", "passport", "bank account number", "api key", "secret key", "access token", "refresh token")):
@@ -466,15 +471,28 @@ class TextToSQLEngine:
         examples = [e for e in retrieve_examples(question, linked.tables) if set(e.get("tables", [])) <= set(view)]
         sample_values = ""  # Private data never sampled into the SQL-planning prompt.
 
+        metric_view = self.catalog.filtered_schema(role, sorted(permitted)) if role == Role.admin and self.settings.sql_v3_enabled else {}
+        metric_instructions = metric_prompt(view) if role == Role.admin and self.settings.sql_v3_enabled else ""
+        recognized = recognize(question, linking_question) if role == Role.admin and self.settings.sql_v3_enabled else None
         correction: str | None = None
         for attempt in range(MAX_CORRECTIONS + 1):
             outcome.attempts = attempt + 1
             messages = self._build_messages(
                 question + ("\nEnglish interpretation for schema search: " + linking_question if linking_question != question else ""), role, business_user_id, schema_text, definitions,
-                examples, correction, sample_values,
+                examples, correction, sample_values, metric_instructions,
             )
             try:
-                generated = self._generate(messages)
+                if attempt == 0 and recognized:
+                    # A high-confidence semantic composition is compiled
+                    # directly; no LLM SQL or benchmark reference is used.
+                    generated = PlanAndSQL(
+                        plan=QueryPlan(intent="comparison", dimensions=[x["field"] for x in recognized["keys"]],
+                                       metrics=[x["metric"] for x in recognized["measures"]]),
+                        metric_plan=recognized,
+                    )
+                    self._model_used = self._model_used or "deterministic-v3"
+                else:
+                    generated = self._generate(messages)
             except AppError as exc:
                 outcome.status = "error"
                 outcome.error = f"LLM generation failed: {exc.message}"
@@ -493,7 +511,21 @@ class TextToSQLEngine:
                 outcome.status = "clarification"
                 outcome.error = plan.clarification or "The question needs clarification."
                 break
-            if generated.relational_plan is not None:
+            compiled = None
+            if generated.metric_plan is not None:
+                if role != Role.admin or not self.settings.sql_v3_enabled or generated.relational_plan is not None:
+                    correction = "Metric compiler is admin-only and cannot be mixed with relational_plan."
+                    continue
+                try:
+                    compiled = MetricCompiler(RelationalCatalog(metric_view)).compile(generated.metric_plan)
+                    sql = compiled.sql
+                    plan.expected_columns = list(compiled.columns)
+                    plan.dimensions = list(compiled.key_columns)
+                    outcome.plan = plan.model_dump() | {"metric_plan": generated.metric_plan}
+                except (PlanError, KeyError, TypeError, AttributeError, ValueError) as exc:
+                    correction = _sanitize_error(f"Metric plan rejected: {exc}")
+                    continue
+            elif generated.relational_plan is not None:
                 if role != Role.admin:
                     correction = "The optional relational compiler is enabled for admin only."
                     continue
@@ -536,6 +568,14 @@ class TextToSQLEngine:
                 correction = _sanitize_error("; ".join(validation.errors))
                 continue
 
+            if role == Role.admin and self.settings.sql_v3_enabled:
+                contract_failures = semantic_guard.projection_issues(sql, question)
+                semantic_errors = contract_failures if compiled else semantic_guard.check(sql, question + " " + linking_question, self.catalog)
+                if semantic_errors:
+                    correction = _sanitize_error("; ".join(semantic_errors))
+                    outcome.verification = {"verified": False, "assurance": "semantic_guard", "checks": semantic_errors}
+                    continue
+
             # Guard row-scope: enforced on the validated AST, never in prompts alone.
             if role == Role.guard and set(validation.tables) & OWN_ROW_TABLES:
                 if business_user_id is None:
@@ -554,6 +594,15 @@ class TextToSQLEngine:
                 continue
 
             verification = self._verify(plan, sql, result)
+            if compiled:
+                checks = semantic_guard.verify_metrics(
+                    compiled, result, execute_sql,
+                    lambda s: validate_sql(s, role, self.catalog).ok,
+                    limit=generated.metric_plan.get("limit"),
+                )
+                verification["assurance"] = "compiled_metrics_and_frame_checked"
+                verification["checks"].extend(checks or ["independent frame count and metric grain checked"])
+                verification["verified"] = verification["verified"] and not checks
             if not verification["verified"]:
                 correction = "; ".join(verification["checks"])
                 outcome.verification = verification

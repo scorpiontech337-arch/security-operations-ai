@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     gemini_max_tokens: int = 2048
 
     schema_catalog_path: str = "docs/schema_catalog.json"
+    sql_v3_enabled: bool = True  # rollback switch; RBAC/SQL safety always remain enabled
 
     # --- Phase 4: document RAG + spreadsheet analysis ---
     document_storage_dir: str = "storage/documents"

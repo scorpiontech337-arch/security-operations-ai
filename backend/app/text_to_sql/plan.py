@@ -66,6 +66,7 @@ class PlanAndSQL(BaseModel):
     plan: QueryPlan
     sql: str = ""
     relational_plan: dict[str, Any] | None = None
+    metric_plan: dict[str, Any] | None = None
 
     @field_validator("sql", mode="before")
     @classmethod

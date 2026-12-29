@@ -64,3 +64,15 @@ def test_graph_hallucination_falls_back_to_cited_excerpt():
         assert "99" not in answer["answer"]
         assert answer["citations"][0]["doc_id"]==1
         assert answer["verification"]["draft_accepted"] is False
+
+
+def test_db_response_is_local_and_does_not_send_rows_to_provider():
+    class NoProvider:
+        def chat(self,**kwargs):raise AssertionError("database-only response should not call provider")
+    with patch.object(g,"get_checkpointer",return_value=InMemorySaver()):
+        w=g.ChatWorkflow(gateway=NoProvider(),engine=TestEngine())
+        response=chat(w,"How many active guards are there?")
+        assert response["data"]==[{"guards":2}]
+        assert response["verification"]["response_mode"]=="deterministic_db"
+        assert response["usage"]["workflow_llm_calls"]==0
+        assert "2" in response["answer"]

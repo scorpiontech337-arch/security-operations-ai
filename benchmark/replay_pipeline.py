@@ -18,6 +18,7 @@ from score import read_questions, compare
 
 def main():
     from app.text_to_sql.engine import TextToSQLEngine
+    from app.core.config import get_settings
     from app.text_to_sql import engine as engine_module
     from app.execution.service import ExecutionResult
     from app.database.models import Role
@@ -76,7 +77,7 @@ def main():
                 cases=[("english",question)]
                 cases+=list(variants.get(str(i),{}).items())
                 for lang,q in cases:
-                    test_engine=TextToSQLEngine(gateway=ReplayGateway(ref,question))
+                    test_engine=TextToSQLEngine(settings=get_settings().model_copy(update={"sql_v3_enabled":False}),gateway=ReplayGateway(ref,question))
                     test_engine.reference_date=as_of
                     outcome=test_engine.ask(q,role=Role.admin)
                     if outcome.status=="ok" and outcome.verification.get("verified"):

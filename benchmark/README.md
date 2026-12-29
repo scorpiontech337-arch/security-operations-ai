@@ -9,7 +9,8 @@
   references, and reports counts only.
 - replay_pipeline.py: real SQL engine/linker/validator with INJECTED reference
   SQL, not an actual language model. This is a pipeline integration test.
-- score.py: actual configured LLM benchmark, NOT yet run.
+- score.py: original strict live scorer.
+- live_audit.py: V3 resumable, aggregate-only private log with separate non-empty/empty/language breakdown. The supplied challenge is not held out for V3.
 
 ## Offline verification
 
