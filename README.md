@@ -51,4 +51,6 @@ The objective is high measured accuracy, not a guarantee of 100% accuracy.
 Use a held-out corpus and independently reviewed reference SQL; report
 failures, denials, clarification and unscored cases separately.
 
+See the [100-question draft challenge and scorer](benchmark/README.md). Ten draft reference queries are included; all references require independent review before scoring.
+
 Refer to [current limitations](docs/known_limitations.md).

@@ -1,0 +1,32 @@
+{
+  "2": {
+    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,sh.required_headcount,COUNT(DISTINCT sa.user_id) AS assignment_count FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY sh.shift_id,s.site_id,c.customer_id,sh.required_headcount HAVING COUNT(DISTINCT sa.user_id)<sh.required_headcount"
+  },
+  "4": {
+    "sql": "SELECT u.user_id,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT c.customer_id) AS customers FROM users u JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id GROUP BY u.user_id HAVING COUNT(DISTINCT c.customer_id)>1"
+  },
+  "6": {
+    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,COUNT(DISTINCT sb.shift_bid_id) AS bids,COUNT(DISTINCT sa.shift_assignment_id) AS assignments FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_bids sb ON sb.shift_id=sh.shift_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY sh.shift_id,s.site_id,c.customer_id"
+  },
+  "8": {
+    "sql": "SELECT v.vendor_id,COUNT(DISTINCT u.user_id) AS guards,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT s.customer_id) AS customers FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id GROUP BY v.vendor_id"
+  },
+  "10": {
+    "sql": "SELECT c.customer_id,s.site_id,sh.shift_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id LEFT JOIN shift_bids sb ON sb.shift_id=sh.shift_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id WHERE sb.shift_bid_id IS NULL AND sa.shift_assignment_id IS NULL"
+  },
+  "12": {
+    "sql": "SELECT s.site_id,COUNT(DISTINCT sa.shift_assignment_id) AS late_assignments FROM shift_assignments sa JOIN attendance_records a ON a.shift_assignment_id=sa.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE a.clock_in_at>sh.starts_at GROUP BY s.site_id"
+  },
+  "13": {
+    "sql": "SELECT a.attendance_record_id,sh.shift_id,c.customer_id FROM attendance_records a JOIN shifts sh ON sh.shift_id=a.shift_id JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id WHERE a.clock_in_at IS NOT NULL AND a.clock_out_at IS NULL"
+  },
+  "15": {
+    "sql": "SELECT u.user_id,a.work_date,COUNT(DISTINCT s.site_id) AS sites FROM users u JOIN attendance_records a ON a.user_id=u.user_id JOIN sites s ON s.site_id=a.site_id GROUP BY u.user_id,a.work_date HAVING COUNT(DISTINCT s.site_id)>1"
+  },
+  "18": {
+    "sql": "SELECT a.attendance_record_id,sa.shift_assignment_id,a.site_id AS recorded_site,sh.site_id AS assigned_site FROM attendance_records a JOIN shift_assignments sa ON sa.shift_assignment_id=a.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE a.site_id<>sh.site_id"
+  },
+  "40": {
+    "sql": "SELECT DISTINCT c.customer_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN patrol_assignments pa ON pa.site_id=s.site_id LEFT JOIN patrol_runs pr ON pr.site_id=s.site_id AND pr.started_at>=CURRENT_DATE - INTERVAL 30 DAY WHERE pr.patrol_run_id IS NULL"
+  }
+}
