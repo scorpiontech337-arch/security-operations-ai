@@ -1,0 +1,57 @@
+# Secrets and local state — NEVER commit
+.env
+.env.*
+!.env.example
+*.local*
+.local_admin_credentials.txt
+credentials*
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local tooling / data
+tools/
+*.log
+dump.rdb
+
+# Phase 4: uploaded document storage (may contain real company documents)
+storage/
+
+# Frontend build output (Phase 6)
+frontend/node_modules/
+frontend/dist/
+
+# Phase 8 audit additions
+backups/
+*.dump
+*.sql.gz
+qdrant_storage/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+*.tsbuildinfo
+.DS_Store
+
+# Codespaces local data — NEVER commit (company dump/documents/binaries)
+/a_ashfaque.sql
+/policy-pdfs/
+bin/
+logs/
+
+# Private data and evaluation artifacts
+*.sql
+*.sqlite*
+*.db
+*.dump
+/private/
+/eval-results/
+/backend/tests/eval/results/
