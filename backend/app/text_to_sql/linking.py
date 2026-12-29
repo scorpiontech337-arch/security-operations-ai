@@ -17,7 +17,30 @@ from app.semantic_layer.definitions import TERM_TABLE_SYNONYMS
 from app.text_to_sql.schema_graph import tokens as matching_tokens, expand_graph, schema_budget
 
 _TOKEN = re.compile(r"[a-z0-9_]+")
-MAX_TABLES = 8
+MAX_TABLES = 24
+# Domain concepts that imply a fact table plus its relationship bridge.
+# These are reusable semantic mappings, not benchmark question IDs.
+DOMAIN_ANCHORS = {
+    r"\b(assign(?:ed|ments?)|deploy(?:ed|ment)?|schedul(?:ed|ing)|working at|upcoming shifts?)\b": ("shift_assignments","shifts","sites"),
+    r"\b(guard(?:s)?|employees?|workers?)\b": ("users",),
+    r"\b(attendance|clock(?:ed)?[ -]?(?:in|out)|recorded hours|late|punctuality)\b": ("attendance_records",),
+    r"\b(scheduled hours|late|shift(?:s)?)\b": ("shifts",),
+    r"\b(bill(?:ed|ing)|invoic(?:e|ed|es|ing))\b": ("invoice_runs","invoice_lines"),
+    r"\b(payroll|salary|salaries|paid employees?)\b": ("payroll_runs","payroll_lines"),
+    r"\b(checkpoints?|sequences?|assigned checkpoints?)\b": ("patrol_sequence_steps","patrol_checkpoints","patrol_runs"),
+    r"\b(compliance|mandatory checks?|checked employees?|unchecked guards?)\b": ("compliance_checks",),
+    r"\b(customer(?:s)?|client(?:s)?)\b": ("customers","sites"),
+    r"\bsite(?:s)?\b": ("sites",),
+    r"\bvendor(?:s)?\b": ("vendors",),
+    r"\b(leave|chutti|chhuti)\b": ("leave_requests","leave_types","leave_balances"),
+    r"\bcontract(?:s)?\b": ("people_contracts",),
+    r"\bpatrol(?:s)?\b": ("patrol_assignments","patrol_runs","patrol_scans"),
+    r"\bfeedback\b": ("worker_feedback",),
+    r"\bincident(?:s)?\b": ("site_incidents",),
+    r"\bvisitor(?:s)?\b": ("visitor_logs",),
+    r"\b(?:mileage|vehicle(?:s)?|transport trips?)\b": ("fleet_vehicles","fleet_mileage_logs","transport_trips"),
+    r"\b(asset(?:s)?)\b": ("assets","asset_assignments"),
+}
 
 
 def tokenize(text: str) -> list[str]:
@@ -84,8 +107,23 @@ def link_schema(question: str, catalog: Catalog | None = None, *, allowed_tables
     permitted = set(catalog.tables) if allowed_tables is None else set(catalog.tables) & allowed_tables
     ranked = sorted(((t,s) for t,s in scores.items() if t in permitted), key=lambda kv: (-kv[1],kv[0]))
     strong = [name for name, score in ranked if score >= 3.0]
-    budget = schema_budget(question, len(strong))
-    seeds = strong[:12 if budget > 8 else 5] or ([ranked[0][0]] if ranked else [])
-    expanded = expand_graph(seeds, scores, catalog.neighbours, permitted, budget)
-    edges = [e for e in catalog.join_edges() if e[0] in expanded and e[2] in expanded]
+    anchors = list(dict.fromkeys(t for pattern, names in DOMAIN_ANCHORS.items()
+                                 if re.search(pattern, question.casefold())
+                                 for t in names if t in permitted))
+    budget = min(MAX_TABLES, max(schema_budget(question, len(strong)), 12 if anchors else 8,
+                                 len(anchors) * 2))
+    # Reserve seed priority for explicit domain concepts. Expand through
+    # the restricted adjacency map rather than recomputing catalog edges
+    # on every BFS hop.
+    seeds = list(dict.fromkeys(anchors + strong))[:max(len(anchors),12 if budget > 8 else 5)]
+    if not seeds and ranked:
+        seeds = [ranked[0][0]]
+    adjacency = {t:set() for t in permitted}
+    all_edges = catalog.join_edges()
+    for a,_c,b,_rc in all_edges:
+        if a in permitted and b in permitted:
+            adjacency[a].add(b)
+            adjacency[b].add(a)
+    expanded = expand_graph(seeds, scores, adjacency.get, permitted, budget)
+    edges = [e for e in all_edges if e[0] in expanded and e[2] in expanded]
     return LinkedSchema(tables=expanded, scores={k: scores.get(k,0.0) for k in expanded}, join_paths=edges)

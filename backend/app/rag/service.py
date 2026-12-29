@@ -14,6 +14,7 @@ import re
 from app.core.config import get_settings
 from app.llm.gateway import OpenRouterGateway
 from app.rag import store as rag_store
+from app.rag.grounding import evidence_check
 
 _MARKER = re.compile(r"\[(\d+)\]")
 
@@ -68,9 +69,10 @@ def answer_question(
         return {"status": "insufficient_evidence", "answer": None,
                 "citations": [], "chunks": results}
 
-    cited_idx = sorted({int(m) for m in _MARKER.findall(text) if 1 <= int(m) <= len(results)})
-    if not cited_idx:
-        cited_idx = list(range(1, len(results) + 1))
+    supported, cited_idx, _ = evidence_check(text, results)
+    if not supported:
+        return {"status": "insufficient_evidence", "answer": None,
+                "citations": [], "chunks": results}
     citations = [
         {"document_title": results[i - 1]["title"],
          "section": results[i - 1]["section"],

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 import time
+from datetime import date
 
 ROOT = Path(__file__).resolve().parent
 
@@ -55,22 +56,36 @@ def main():
     parser.add_argument("--reference", type=Path, required=True,
                         help="Owner-reviewed JSON object keyed by question ID; each value contains sql and optional ordered.")
     parser.add_argument("--confirm-test-db", action="store_true", required=True)
+    parser.add_argument("--language", choices=("english","urdu","roman_urdu","all"), default="english")
+    parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     args = parser.parse_args()
     prompts = read_questions(ROOT / "questions.md")
     refs = json.loads(args.reference.read_text())
+    variants = json.loads((ROOT / "language_variants.json").read_text())
+    cases = []
+    if args.language in ("english", "all"):
+        cases.extend((i, "english", q) for i,q in prompts.items())
+    for i, versions in variants.items():
+        for language, q in versions.items():
+            if args.language in (language, "all"):
+                cases.append((int(i),language,q))
+    as_of = args.as_of.isoformat()
+
     from app.text_to_sql.engine import TextToSQLEngine
     from app.text_to_sql.validator import validate_sql
     from app.execution.service import execute_sql
     from app.database.models import Role
     engine = TextToSQLEngine()
+    engine.reference_date = as_of
     counts = Counter()
-    for i, question in prompts.items():
+    for i, language, question in cases:
         ref = refs.get(str(i))
         result = "unscored"
         started = time.monotonic()
         if ref:
             try:
-                ref_sql = ref["sql"]
+                ref_sql = re.sub(r"\bCURRENT_TIMESTAMP\b", f"'{as_of} 00:00:00'", ref["sql"], flags=re.I)
+                ref_sql = re.sub(r"\bCURRENT_DATE\b", f"'{as_of}'", ref_sql, flags=re.I)
                 valid = validate_sql(ref_sql, Role.admin, engine.catalog)
                 if not valid.ok:
                     result = "invalid_reference"
@@ -79,6 +94,12 @@ def main():
                     if expected.truncated:
                         result = "truncated_reference"
                     else:
+                        # Give the shape and interpretation, not the SQL or expected rows.
+                        contract = ref.get("columns") or expected.columns
+                        interpretation = ref.get("interpretation", "")
+                        question = (question + "\nReport date: " + as_of +
+                                    ". Return these columns in order (IDs rather than names unless specified): " +
+                                    ", ".join(contract) + ". " + interpretation)
                         outcome = engine.ask(question, role=Role.admin)
                         if outcome.status != "ok":
                             result = outcome.status
@@ -92,13 +113,13 @@ def main():
             except Exception:
                 result = "evaluation_error"
         counts[result]+=1
-        print(json.dumps({"id":i,"status":result,"seconds":round(time.monotonic()-started,2)}),flush=True)
-    attempted = 100 - counts["unscored"]
-    print(json.dumps({"total":100,"outcomes":dict(counts),
+        print(json.dumps({"id":i,"language":language,"status":result,"seconds":round(time.monotonic()-started,2)}),flush=True)
+    attempted = len(cases) - counts["unscored"]
+    print(json.dumps({"total":len(cases),"outcomes":dict(counts),
                       "passed_of_all":counts["pass"],
                       "attempted":attempted,
                       "attempted_pass_pct":round(100*counts["pass"]/attempted,2) if attempted else None}))
-    return 0 if counts["pass"]==100 else 1
+    return 0 if counts["pass"]==len(cases) else 1
 
 
 if __name__ == "__main__":

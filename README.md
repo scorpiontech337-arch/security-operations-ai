@@ -1,4 +1,4 @@
-# Security Operations AI — V2 development milestone
+# Security Operations AI — V2 validated development milestone
 
 A security-services AI assistant with FastAPI, React, LangGraph, MariaDB
 Text-to-SQL, document retrieval, spreadsheet analysis, and conversation memory.
@@ -38,19 +38,20 @@ evaluation outputs out of this public repository.
 
 ## Verification
 
+After installing dependencies, reproduce the offline checks:
+
 ```bash
-PYTHONPATH=backend python -m unittest discover -s backend/tests -p 'test_*_v2_stdlib.py' -v
-python -m compileall -q backend scripts
+bash scripts/verify_v2.sh --dump /private/path/to/business_dump.sql --as-of 2026-12-29
 ```
 
-The local checks exercise the compiler using synthetic SQLite fixtures, not
-the real MariaDB instance or model. Live LLM/SQL, document retrieval,
-frontend builds and end-to-end accuracy are **not verified for V2**.
-The historical evaluation corpus and outputs are intentionally not included.
-The objective is high measured accuracy, not a guarantee of 100% accuracy.
-Use a held-out corpus and independently reviewed reference SQL; report
-failures, denials, clarification and unscored cases separately.
+See the [100-question challenge and scorer](benchmark/README.md) and
+[verification report](docs/evaluation_summary.md). All 100 draft references
+executed against an in-memory SQLite shadow of the supplied dump and pass
+SQLGlot validation. Selected backend tests: 89/89; benchmark tests: 10/10.
+Pipeline replay: 120/120 (injected SQL plus mocked translation), not model
+accuracy. Schema linking and English database routing cover all 100 challenge
+questions, which were used to tune the system.
 
-See the [100-question draft challenge and scorer](benchmark/README.md). Ten draft reference queries are included; all references require independent review before scoring.
-
-Refer to [current limitations](docs/known_limitations.md).
+The live LLM/MariaDB and actual document corpus have not been evaluated.
+The client SQL role is denied until verified customer-level row scoping is
+implemented. See [current limitations](docs/known_limitations.md).

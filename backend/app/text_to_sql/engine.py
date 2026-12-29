@@ -121,9 +121,9 @@ class TextToSQLEngine:
             body = OpenRouterGateway(fallback_settings).chat(
                 task="sql", messages=messages, structured=True
             )
-            self._model_used = FALLBACK_MODEL
+            self._model_used = body.get("model") or fallback_settings.model_for_provider(body.get("provider") or fallback_settings.primary_provider,"sql")
         else:
-            self._model_used = self.settings.openrouter_model_sql
+            self._model_used = body.get("model") or self.settings.model_for_provider(body.get("provider") or self.settings.primary_provider,"sql")
         self._llm_calls += 1
         usage = body.get("usage") or {}
         self._prompt_tokens += int(usage.get("prompt_tokens") or 0)
@@ -329,6 +329,12 @@ class TextToSQLEngine:
                 checks.append("plan asked for distinct count, SQL has no DISTINCT")
         if len(result.rows) == 0:
             checks.append("empty result: execution succeeded, this is a genuine zero/empty result, not a failure")
+        if len(set(result.columns)) != len(result.columns):
+            verified = False
+            checks.append("duplicate result column aliases")
+        if plan.expected_columns and [c.casefold() for c in plan.expected_columns] != [c.casefold() for c in result.columns]:
+            verified = False
+            checks.append("result columns do not match the planned output shape")
         if result.truncated:
             verified = False
             checks.append("result was truncated at the row cap; answer may be incomplete")
@@ -361,7 +367,14 @@ class TextToSQLEngine:
         self._llm_calls = 0
         self._prompt_tokens = 0
         self._completion_tokens = 0
+        self._model_used = None
         outcome = QueryOutcome(status="error", question=question)
+        # Client identities currently have no verified customer_id mapping.
+        # Table RBAC alone cannot prevent cross-customer leakage.
+        if role == Role.client:
+            outcome.status = "denied"
+            outcome.error = "Customer-level database access requires a verified customer identity mapping."
+            return outcome
 
         # Sensitive-demand gate (deterministic, before any LLM call): a
         # question asking for credential/token/passport/account-number

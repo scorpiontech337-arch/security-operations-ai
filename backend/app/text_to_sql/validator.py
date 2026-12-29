@@ -21,8 +21,10 @@ from dataclasses import dataclass, field
 
 import sqlglot
 from sqlglot import exp
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from app.auth.permissions import check_column_access, check_table_access, load_catalog_index
+from app.auth.permissions import check_column_access, check_table_access
 from app.database.models import Role
 from app.schema_catalog.service import Catalog, load_catalog
 
@@ -110,69 +112,94 @@ def validate_sql(sql: str, role: Role, catalog: Catalog | None = None) -> Valida
     if errors:
         return ValidationResult(False, errors)
 
-    ctes = _cte_names(tree)
-    tables = _referenced_tables(tree, ctes)
+    # Business connection is bound to one database; cross-database names
+    # must never be resolved against the local catalog by basename.
+    for table in tree.find_all(exp.Table):
+        if table.db or table.catalog:
+            errors.append("database-qualified tables are denied")
+    for join in tree.find_all(exp.Join):
+        if str(join.args.get("method") or "").upper() == "NATURAL":
+            errors.append("NATURAL JOIN is denied; specify explicit join columns")
+    if errors:
+        return ValidationResult(False, errors)
+
+    declared_ctes = _cte_names(tree)
+    for name in _referenced_tables(tree, declared_ctes):
+        if catalog.table(name) is None:
+            return ValidationResult(False, [f"unknown table: {name}"])
+
+    # Qualify a COPY of the AST to resolve real sources, derived columns,
+    # CTEs and correlated references correctly. Never execute the rewrite.
+    # A global alias map is unsafe when aliases repeat across SQL scopes.
+    schema = {t.name: {c.name: "UNKNOWN" for c in t.columns}
+              for t in catalog.tables.values()}
+    try:
+        qualified = qualify(tree.copy(), dialect="mysql", schema=schema,
+                            expand_stars=False, identify=False,
+                            quote_identifiers=False,
+                            validate_qualify_columns=True)
+        scopes = traverse_scope(qualified)
+    except Exception as exc:
+        return ValidationResult(False, [f"unknown column or ambiguous SQL scope: {type(exc).__name__}"])
+
+    tables: list[str] = []
+    columns: list[tuple[str, str]] = []
+    try:
+        for scope in scopes:
+            for _, source in scope.selected_sources.values():
+                if isinstance(source, Scope):
+                    continue  # Each inner scope is validated independently.
+                if not isinstance(source, exp.Table):
+                    errors.append("unsupported source type")
+                    continue
+                name = source.name.lower()
+                if name not in tables:
+                    tables.append(name)
+                if catalog.table(name) is None:
+                    errors.append(f"unknown table: {name}")
+                else:
+                    decision = check_table_access(role, name)
+                    if not decision.allowed:
+                        errors.append(decision.reason)
+            for col in scope.columns:
+                qualifier = col.table.lower()
+                col_name = col.name.lower()
+                if not qualifier:
+                    errors.append(f"unknown or unresolved column: {col_name}")
+                    continue
+                # A correlated reference can resolve to an enclosing scope.
+                cursor = scope
+                source = None
+                while cursor is not None:
+                    sources = {k.lower(): v[1] for k,v in cursor.selected_sources.items()}
+                    if qualifier in sources:
+                        source = sources[qualifier]
+                        break
+                    cursor = cursor.parent
+                if isinstance(source, Scope):
+                    # Qualification checks that this column is actually
+                    # exported by the derived scope; inner inputs are checked.
+                    if col_name not in {x.lower() for x in source.expression.named_selects}:
+                        errors.append(f"unknown derived column: {qualifier}.{col_name}")
+                    continue
+                if not isinstance(source, exp.Table):
+                    errors.append(f"unknown column source: {qualifier}.{col_name}")
+                    continue
+                real = source.name.lower()
+                info = catalog.table(real)
+                if info is None or not info.has_column(col_name):
+                    errors.append(f"unknown column: {real}.{col_name}")
+                    continue
+                decision = check_column_access(role, real, col_name)
+                if not decision.allowed:
+                    errors.append(decision.reason)
+                if (real,col_name) not in columns:
+                    columns.append((real,col_name))
+    except Exception as exc:
+        return ValidationResult(False, [f"SQL scope inspection failed: {type(exc).__name__}"])
+
     if not tables:
         errors.append("no business table referenced")
-
-    # table existence + role access
-    for name in tables:
-        info = catalog.table(name)
-        if info is None:
-            errors.append(f"unknown table: {name}")
-            continue
-        decision = check_table_access(role, name)
-        if not decision.allowed:
-            errors.append(decision.reason)
-
-    # alias map for qualified column resolution
-    alias_to_table: dict[str, str] = {}
-    for table in tree.find_all(exp.Table):
-        tname = table.name.lower()
-        if tname in ctes:
-            continue
-        alias_to_table[tname] = tname
-        if table.alias:
-            alias_to_table[table.alias.lower()] = tname
-
-    columns: list[tuple[str, str]] = []
-    real_tables = [t for t in tables if catalog.table(t) is not None]
-    for col in tree.find_all(exp.Column):
-        col_name = col.name.lower()
-        if not col_name or col_name == "*":
-            continue
-        qualifier = (col.table or "").lower()
-        if qualifier:
-            real = alias_to_table.get(qualifier, qualifier)
-            if real in ctes:
-                continue
-            info = catalog.table(real)
-            if info is None:
-                continue  # unknown table already reported
-            if not info.has_column(col_name):
-                errors.append(f"unknown column: {real}.{col_name}")
-                continue
-            decision = check_column_access(role, real, col_name)
-            if not decision.allowed:
-                errors.append(decision.reason)
-            columns.append((real, col_name))
-        else:
-            # unqualified: must exist in at least one referenced table, and
-            # must not be denied in every table that carries it.
-            carriers = [t for t in real_tables if catalog.table(t).has_column(col_name)]  # type: ignore[union-attr]
-            if not carriers:
-                errors.append(f"unknown column: {col_name}")
-                continue
-            index = load_catalog_index()
-            if all(index.is_hard_denied(t, col_name) for t in carriers):
-                errors.append(f"column {col_name} is credential/token material: denied for all roles")
-                continue
-            if all(
-                index.is_hard_denied(t, col_name) or index.is_sensitive(t, col_name) for t in carriers
-            ):
-                errors.append(f"column {col_name} is sensitive: denied for all roles")
-                continue
-            columns.append((carriers[0], col_name))
 
     # LIMIT guardrail
     for limit in tree.find_all(exp.Limit):

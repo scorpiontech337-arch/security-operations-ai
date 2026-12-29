@@ -1,32 +1,951 @@
 {
+  "1": {
+    "sql": "WITH ac AS (SELECT sa.shift_id,COUNT(DISTINCT sa.user_id) AS assigned FROM shift_assignments sa JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sa.shift_id), sc AS (SELECT sh.site_id,COUNT(sh.shift_id) AS shifts,SUM(sh.required_headcount-COALESCE(ac.assigned,0)) AS headcount_gap FROM shifts sh LEFT JOIN ac ON ac.shift_id=sh.shift_id GROUP BY sh.site_id), gc AS (SELECT sh.site_id,COUNT(DISTINCT sa.user_id) AS guards FROM shifts sh JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.site_id) SELECT c.customer_id,s.site_id,COALESCE(sc.shifts,0) AS shifts,COALESCE(gc.guards,0) AS guards,COALESCE(sc.headcount_gap,0) AS headcount_gap FROM customers c JOIN sites s ON s.customer_id=c.customer_id LEFT JOIN sc ON sc.site_id=s.site_id LEFT JOIN gc ON gc.site_id=s.site_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "shifts",
+      "guards",
+      "headcount_gap"
+    ],
+    "interpretation": "Return each customer/site including zero shifts. Count distinct guards across the site; sum per-shift required minus assigned distinct guards."
+  },
   "2": {
-    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,sh.required_headcount,COUNT(DISTINCT sa.user_id) AS assignment_count FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY sh.shift_id,s.site_id,c.customer_id,sh.required_headcount HAVING COUNT(DISTINCT sa.user_id)<sh.required_headcount"
+    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,sh.required_headcount,COUNT(DISTINCT u.user_id) AS assignment_count FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id LEFT JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.shift_id,s.site_id,c.customer_id,sh.required_headcount HAVING COUNT(DISTINCT u.user_id)<sh.required_headcount",
+    "ordered": false,
+    "columns": [
+      "shift_id",
+      "site_id",
+      "customer_id",
+      "required_headcount",
+      "assignment_count"
+    ]
+  },
+  "3": {
+    "sql": "WITH ac AS (SELECT sh.shift_id,s.customer_id,sh.required_headcount,COUNT(DISTINCT u.user_id) AS assigned FROM shifts sh JOIN sites s ON s.site_id=sh.site_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id LEFT JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.shift_id,s.customer_id,sh.required_headcount) SELECT c.customer_id,100.0*SUM(CASE WHEN ac.assigned>=ac.required_headcount THEN 1 ELSE 0 END)/COUNT(ac.shift_id) AS fully_staffed_pct FROM customers c JOIN ac ON ac.customer_id=c.customer_id GROUP BY c.customer_id ORDER BY fully_staffed_pct DESC,c.customer_id",
+    "ordered": true,
+    "columns": [
+      "customer_id",
+      "fully_staffed_pct"
+    ],
+    "interpretation": "One row per customer with shifts; fully staffed means assigned distinct guards meet or exceed required headcount."
   },
   "4": {
-    "sql": "SELECT u.user_id,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT c.customer_id) AS customers FROM users u JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id GROUP BY u.user_id HAVING COUNT(DISTINCT c.customer_id)>1"
+    "sql": "SELECT u.user_id,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT s.customer_id) AS customers FROM users u JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE u.role_id=3 GROUP BY u.user_id HAVING COUNT(DISTINCT s.customer_id)>1",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "sites",
+      "customers"
+    ],
+    "interpretation": "One row per qualifying guard, with distinct site and customer counts."
+  },
+  "5": {
+    "sql": "SELECT u.user_id,a.shift_id AS first_shift,b.shift_id AS second_shift,s1.site_id AS first_site,s2.site_id AS second_site,s1.customer_id AS first_customer,s2.customer_id AS second_customer FROM users u JOIN shift_assignments a ON a.user_id=u.user_id JOIN shift_assignments b ON b.user_id=u.user_id AND a.shift_id<b.shift_id JOIN shifts sh1 ON sh1.shift_id=a.shift_id JOIN shifts sh2 ON sh2.shift_id=b.shift_id JOIN sites s1 ON s1.site_id=sh1.site_id JOIN sites s2 ON s2.site_id=sh2.site_id WHERE u.role_id=3 AND sh1.starts_at<sh2.ends_at AND sh2.starts_at<sh1.ends_at",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "first_shift",
+      "second_shift",
+      "first_site",
+      "second_site",
+      "first_customer",
+      "second_customer"
+    ]
   },
   "6": {
-    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,COUNT(DISTINCT sb.shift_bid_id) AS bids,COUNT(DISTINCT sa.shift_assignment_id) AS assignments FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_bids sb ON sb.shift_id=sh.shift_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY sh.shift_id,s.site_id,c.customer_id"
+    "sql": "SELECT sh.shift_id,s.site_id,c.customer_id,COUNT(DISTINCT sb.shift_bid_id) AS bids,COUNT(DISTINCT sa.shift_assignment_id) AS assignments FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id LEFT JOIN shift_bids sb ON sb.shift_id=sh.shift_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY sh.shift_id,s.site_id,c.customer_id",
+    "ordered": false,
+    "columns": [
+      "shift_id",
+      "site_id",
+      "customer_id",
+      "bids",
+      "assignments"
+    ]
+  },
+  "7": {
+    "sql": "SELECT u.user_id,v.vendor_id FROM users u LEFT JOIN vendors v ON v.vendor_id=u.vendor_id WHERE u.role_id=3 AND u.status=1 AND NOT EXISTS (SELECT 1 FROM shift_assignments sa WHERE sa.user_id=u.user_id AND sa.status='deployed')",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "vendor_id"
+    ],
+    "interpretation": "Active/deployed use the owner's confirmed business definitions."
   },
   "8": {
-    "sql": "SELECT v.vendor_id,COUNT(DISTINCT u.user_id) AS guards,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT s.customer_id) AS customers FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id GROUP BY v.vendor_id"
+    "sql": "SELECT v.vendor_id,COUNT(DISTINCT u.user_id) AS guards,COUNT(DISTINCT s.site_id) AS sites,COUNT(DISTINCT s.customer_id) AS customers FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE u.role_id=3 GROUP BY v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "guards",
+      "sites",
+      "customers"
+    ]
+  },
+  "9": {
+    "sql": "WITH ac AS (SELECT sh.shift_id,sh.site_id,sh.required_headcount,COUNT(DISTINCT u.user_id) AS assigned FROM shifts sh LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id LEFT JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.shift_id,sh.site_id,sh.required_headcount) SELECT s.site_id,AVG(ac.required_headcount) AS avg_required,AVG(ac.assigned) AS avg_assigned FROM sites s JOIN ac ON ac.site_id=s.site_id GROUP BY s.site_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "avg_required",
+      "avg_assigned"
+    ]
   },
   "10": {
-    "sql": "SELECT c.customer_id,s.site_id,sh.shift_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id LEFT JOIN shift_bids sb ON sb.shift_id=sh.shift_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id WHERE sb.shift_bid_id IS NULL AND sa.shift_assignment_id IS NULL"
+    "sql": "SELECT c.customer_id,s.site_id,sh.shift_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id WHERE NOT EXISTS (SELECT 1 FROM shift_bids sb WHERE sb.shift_id=sh.shift_id) AND NOT EXISTS (SELECT 1 FROM shift_assignments sa WHERE sa.shift_id=sh.shift_id)",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "shift_id"
+    ]
+  },
+  "11": {
+    "sql": "SELECT c.customer_id,COUNT(DISTINCT sa.shift_assignment_id) AS scheduled,COUNT(DISTINCT a.shift_assignment_id) AS attended FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id LEFT JOIN shift_assignments sa ON sa.shift_id=sh.shift_id LEFT JOIN attendance_records a ON a.shift_assignment_id=sa.shift_assignment_id GROUP BY c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "scheduled",
+      "attended"
+    ]
   },
   "12": {
-    "sql": "SELECT s.site_id,COUNT(DISTINCT sa.shift_assignment_id) AS late_assignments FROM shift_assignments sa JOIN attendance_records a ON a.shift_assignment_id=sa.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE a.clock_in_at>sh.starts_at GROUP BY s.site_id"
+    "sql": "SELECT s.site_id,COUNT(DISTINCT sa.shift_assignment_id) AS late_assignments FROM shift_assignments sa JOIN attendance_records a ON a.shift_assignment_id=sa.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE a.clock_in_at>sh.starts_at GROUP BY s.site_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "late_assignments"
+    ]
   },
   "13": {
-    "sql": "SELECT a.attendance_record_id,sh.shift_id,c.customer_id FROM attendance_records a JOIN shifts sh ON sh.shift_id=a.shift_id JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id WHERE a.clock_in_at IS NOT NULL AND a.clock_out_at IS NULL"
+    "sql": "SELECT a.attendance_record_id,sh.shift_id,c.customer_id FROM attendance_records a JOIN shifts sh ON sh.shift_id=a.shift_id JOIN sites s ON s.site_id=sh.site_id JOIN customers c ON c.customer_id=s.customer_id WHERE a.clock_in_at IS NOT NULL AND a.clock_out_at IS NULL",
+    "ordered": false,
+    "columns": [
+      "attendance_record_id",
+      "shift_id",
+      "customer_id"
+    ]
+  },
+  "14": {
+    "sql": "SELECT s.site_id,AVG(GREATEST(0,TIMESTAMPDIFF(MINUTE,sh.starts_at,a.clock_in_at))) AS avg_late_minutes FROM attendance_records a JOIN shift_assignments sa ON sa.shift_assignment_id=a.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE a.clock_in_at IS NOT NULL GROUP BY s.site_id ORDER BY avg_late_minutes DESC,s.site_id",
+    "ordered": true,
+    "columns": [
+      "site_id",
+      "avg_late_minutes"
+    ],
+    "interpretation": "Average nonnegative minutes late, including zero for on-time or early arrivals."
   },
   "15": {
-    "sql": "SELECT u.user_id,a.work_date,COUNT(DISTINCT s.site_id) AS sites FROM users u JOIN attendance_records a ON a.user_id=u.user_id JOIN sites s ON s.site_id=a.site_id GROUP BY u.user_id,a.work_date HAVING COUNT(DISTINCT s.site_id)>1"
+    "sql": "SELECT u.user_id,a.work_date,COUNT(DISTINCT s.site_id) AS sites FROM users u JOIN attendance_records a ON a.user_id=u.user_id JOIN sites s ON s.site_id=a.site_id WHERE u.role_id=3 GROUP BY u.user_id,a.work_date HAVING COUNT(DISTINCT s.site_id)>1",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "work_date",
+      "sites"
+    ]
+  },
+  "16": {
+    "sql": "WITH ac AS (SELECT u.vendor_id,COUNT(DISTINCT u.user_id) AS assigned FROM users u JOIN shift_assignments sa ON sa.user_id=u.user_id WHERE u.role_id=3 GROUP BY u.vendor_id), atc AS (SELECT u.vendor_id,COUNT(DISTINCT u.user_id) AS attended FROM users u JOIN attendance_records a ON a.user_id=u.user_id WHERE u.role_id=3 GROUP BY u.vendor_id) SELECT v.vendor_id,COALESCE(ac.assigned,0) AS assigned,COALESCE(atc.attended,0) AS attended FROM vendors v LEFT JOIN ac ON ac.vendor_id=v.vendor_id LEFT JOIN atc ON atc.vendor_id=v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "assigned",
+      "attended"
+    ]
+  },
+  "17": {
+    "sql": "WITH sc AS (SELECT s.customer_id,DATE_FORMAT(sh.starts_at,'%Y-%m') AS ym,SUM((TIMESTAMPDIFF(MINUTE,sh.starts_at,sh.ends_at)-COALESCE(sh.break_minutes,0))/60.0) AS scheduled_hours FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN shift_assignments sa ON sa.shift_id=sh.shift_id GROUP BY s.customer_id,DATE_FORMAT(sh.starts_at,'%Y-%m')), atc AS (SELECT s.customer_id,DATE_FORMAT(a.work_date,'%Y-%m') AS ym,SUM(TIMESTAMPDIFF(MINUTE,a.clock_in_at,a.clock_out_at)/60.0) AS recorded_hours FROM attendance_records a JOIN sites s ON s.site_id=a.site_id WHERE a.clock_in_at IS NOT NULL AND a.clock_out_at IS NOT NULL GROUP BY s.customer_id,DATE_FORMAT(a.work_date,'%Y-%m')), periods AS (SELECT sc.customer_id,sc.ym FROM sc UNION SELECT atc.customer_id,atc.ym FROM atc) SELECT periods.customer_id,periods.ym,COALESCE(sc.scheduled_hours,0) AS scheduled_hours,COALESCE(atc.recorded_hours,0) AS recorded_hours FROM periods LEFT JOIN sc ON sc.customer_id=periods.customer_id AND sc.ym=periods.ym LEFT JOIN atc ON atc.customer_id=periods.customer_id AND atc.ym=periods.ym",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "ym",
+      "scheduled_hours",
+      "recorded_hours"
+    ],
+    "interpretation": "Scheduled hours are assignment-level shift duration minus break minutes; recorded hours are actual closed intervals; group by start month and work-date month respectively."
   },
   "18": {
-    "sql": "SELECT a.attendance_record_id,sa.shift_assignment_id,a.site_id AS recorded_site,sh.site_id AS assigned_site FROM attendance_records a JOIN shift_assignments sa ON sa.shift_assignment_id=a.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE a.site_id<>sh.site_id"
+    "sql": "SELECT a.attendance_record_id,sa.shift_assignment_id,a.site_id AS recorded_site,sh.site_id AS assigned_site FROM attendance_records a JOIN shift_assignments sa ON sa.shift_assignment_id=a.shift_assignment_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE a.site_id<>sh.site_id",
+    "ordered": false,
+    "columns": [
+      "attendance_record_id",
+      "shift_assignment_id",
+      "recorded_site",
+      "assigned_site"
+    ]
+  },
+  "19": {
+    "sql": "SELECT s.site_id,s.customer_id,COUNT(DISTINCT sh.shift_id) AS unmatched_shifts FROM attendance_records a JOIN shifts sh ON sh.shift_id=a.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE NOT EXISTS (SELECT 1 FROM shift_assignments sa WHERE sa.shift_assignment_id=a.shift_assignment_id AND sa.shift_id=a.shift_id AND sa.user_id=a.user_id) GROUP BY s.site_id,s.customer_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "customer_id",
+      "unmatched_shifts"
+    ]
+  },
+  "20": {
+    "sql": "SELECT DISTINCT s.site_id,s.customer_id FROM sites s JOIN attendance_records a ON a.site_id=s.site_id JOIN users u ON u.user_id=a.user_id WHERE u.role_id=3 AND u.status=0",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "customer_id"
+    ]
+  },
+  "21": {
+    "sql": "WITH lr AS (SELECT r.user_id,r.leave_type_id,SUM(r.days) AS approved_days FROM leave_requests r WHERE r.status='approved' AND YEAR(r.starts_on)=YEAR(CURRENT_DATE) GROUP BY r.user_id,r.leave_type_id), lb AS (SELECT b.user_id,b.leave_type_id,SUM(b.balance_days) AS balance_days FROM leave_balances b WHERE b.year=YEAR(CURRENT_DATE) GROUP BY b.user_id,b.leave_type_id) SELECT u.user_id,t.leave_type_id,COALESCE(lr.approved_days,0) AS approved_days,lb.balance_days FROM users u CROSS JOIN leave_types t LEFT JOIN lr ON lr.user_id=u.user_id AND lr.leave_type_id=t.leave_type_id LEFT JOIN lb ON lb.user_id=u.user_id AND lb.leave_type_id=t.leave_type_id WHERE u.role_id=3",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "leave_type_id",
+      "approved_days",
+      "balance_days"
+    ],
+    "interpretation": "Use current year based on leave start date, all guard/leave-type combinations, approved days zero and missing balance NULL."
+  },
+  "22": {
+    "sql": "SELECT u.user_id,r.leave_request_id,sh.shift_id,s.site_id,s.customer_id FROM users u JOIN leave_requests r ON r.user_id=u.user_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE u.role_id=3 AND r.status='approved' AND DATE(sh.starts_at)<=r.ends_on AND DATE(sh.ends_at)>=r.starts_on",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "leave_request_id",
+      "shift_id",
+      "site_id",
+      "customer_id"
+    ]
+  },
+  "23": {
+    "sql": "SELECT r.leave_request_id,r.user_id,sh.shift_id,s.site_id FROM leave_requests r JOIN shift_assignments sa ON sa.user_id=r.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id WHERE r.status='pending' AND DATE(sh.starts_at)<=r.ends_on AND DATE(sh.ends_at)>=r.starts_on",
+    "ordered": false,
+    "columns": [
+      "leave_request_id",
+      "user_id",
+      "shift_id",
+      "site_id"
+    ]
+  },
+  "24": {
+    "sql": "SELECT v.vendor_id,t.leave_type_id,SUM(CASE WHEN r.status='approved' THEN r.days ELSE 0 END) AS approved_days FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id JOIN leave_requests r ON r.user_id=u.user_id JOIN leave_types t ON t.leave_type_id=r.leave_type_id WHERE u.role_id=3 GROUP BY v.vendor_id,t.leave_type_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "leave_type_id",
+      "approved_days"
+    ]
+  },
+  "25": {
+    "sql": "SELECT u.department,SUM(CASE WHEN r.status='approved' THEN r.days ELSE 0 END) AS approved_days,SUM(CASE WHEN r.status='pending' THEN 1 ELSE 0 END) AS pending_requests FROM users u JOIN leave_requests r ON r.user_id=u.user_id GROUP BY u.department ORDER BY approved_days DESC,pending_requests DESC,u.department",
+    "ordered": true,
+    "columns": [
+      "department",
+      "approved_days",
+      "pending_requests"
+    ]
+  },
+  "26": {
+    "sql": "SELECT u.user_id,pc.people_contract_id,pc.ends_at,sh.shift_id FROM users u JOIN people_contracts pc ON pc.user_id=u.user_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE pc.status='signed' AND pc.ends_at>=CURRENT_DATE AND TIMESTAMPDIFF(DAY,CURRENT_DATE,pc.ends_at)<=30 AND sh.starts_at>=CURRENT_DATE",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "people_contract_id",
+      "ends_at",
+      "shift_id"
+    ],
+    "interpretation": "Expiring means signed contract ends today through 30 days from today. Future includes today."
+  },
+  "27": {
+    "sql": "SELECT v.vendor_id,COUNT(DISTINCT CASE WHEN pc.people_contract_id IS NOT NULL THEN u.user_id END) AS with_contract,COUNT(DISTINCT CASE WHEN pc.people_contract_id IS NULL THEN u.user_id END) AS without_contract FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id AND u.status=1 LEFT JOIN people_contracts pc ON pc.user_id=u.user_id AND pc.status='signed' AND pc.starts_at<=CURRENT_DATE AND (pc.ends_at IS NULL OR pc.ends_at>=CURRENT_DATE) GROUP BY v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "with_contract",
+      "without_contract"
+    ],
+    "interpretation": "Contract means a signed contract effective today."
+  },
+  "28": {
+    "sql": "SELECT DISTINCT u.user_id,sh.shift_id FROM users u JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN people_contracts pc ON pc.user_id=u.user_id WHERE u.role_id=3 AND pc.status='signed' AND pc.ends_at<DATE(sh.starts_at) AND sh.starts_at>=CURRENT_DATE AND NOT EXISTS (SELECT 1 FROM people_contracts other WHERE other.user_id=u.user_id AND other.status='signed' AND other.starts_at<=DATE(sh.starts_at) AND (other.ends_at IS NULL OR other.ends_at>=DATE(sh.ends_at)))",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "shift_id"
+    ],
+    "interpretation": "Include future assigned shifts with a prior signed expired contract and no signed covering contract."
+  },
+  "29": {
+    "sql": "SELECT u.user_id,a.people_contract_id AS first_contract,b.people_contract_id AS second_contract FROM users u JOIN people_contracts a ON a.user_id=u.user_id JOIN people_contracts b ON b.user_id=u.user_id AND a.people_contract_id<b.people_contract_id WHERE a.status='signed' AND b.status='signed' AND (a.ends_at IS NULL OR b.starts_at<=a.ends_at) AND (b.ends_at IS NULL OR a.starts_at<=b.ends_at)",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "first_contract",
+      "second_contract"
+    ],
+    "interpretation": "Only signed contracts; intervals overlap inclusively."
+  },
+  "30": {
+    "sql": "SELECT COUNT(DISTINCT u.user_id) AS guards_without_balance FROM users u WHERE u.role_id=3 AND u.status=1 AND NOT EXISTS (SELECT 1 FROM leave_balances b JOIN leave_types t ON t.leave_type_id=b.leave_type_id WHERE b.user_id=u.user_id AND b.year=YEAR(CURRENT_DATE))",
+    "ordered": false,
+    "columns": [
+      "guards_without_balance"
+    ],
+    "interpretation": "No leave balance for any leave type means no balance record for an existing type."
+  },
+  "31": {
+    "sql": "WITH ac AS (SELECT pa.site_id,COUNT(pa.patrol_assignment_id) AS assignments FROM patrol_assignments pa GROUP BY pa.site_id), rc AS (SELECT pr.site_id,COUNT(pr.patrol_run_id) AS runs,SUM(CASE WHEN pr.ended_at IS NOT NULL THEN 1 ELSE 0 END) AS ended_runs FROM patrol_runs pr GROUP BY pr.site_id) SELECT c.customer_id,s.site_id,COALESCE(ac.assignments,0) AS assignments,COALESCE(rc.runs,0) AS runs,COALESCE(rc.ended_runs,0) AS completed_runs FROM customers c JOIN sites s ON s.customer_id=c.customer_id LEFT JOIN ac ON ac.site_id=s.site_id LEFT JOIN rc ON rc.site_id=s.site_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "assignments",
+      "runs",
+      "completed_runs"
+    ],
+    "interpretation": "Completed run means an end timestamp is recorded; the stored status is synthetic."
+  },
+  "32": {
+    "sql": "SELECT DISTINCT sh.shift_id,s.site_id,s.customer_id FROM shifts sh JOIN sites s ON s.site_id=sh.site_id JOIN patrol_assignments pa ON pa.shift_id=sh.shift_id JOIN shift_assignments sa ON sa.shift_id=sh.shift_id WHERE NOT EXISTS (SELECT 1 FROM patrol_runs pr WHERE pr.shift_id=sh.shift_id)",
+    "ordered": false,
+    "columns": [
+      "shift_id",
+      "site_id",
+      "customer_id"
+    ]
+  },
+  "33": {
+    "sql": "SELECT pr.patrol_run_id,COUNT(DISTINCT ps.patrol_scan_id) AS scan_count,COUNT(DISTINCT pss.patrol_checkpoint_id) AS checkpoint_count FROM patrol_runs pr LEFT JOIN patrol_scans ps ON ps.patrol_run_id=pr.patrol_run_id LEFT JOIN patrol_sequence_steps pss ON pss.patrol_sequence_id=pr.patrol_sequence_id GROUP BY pr.patrol_run_id",
+    "ordered": false,
+    "columns": [
+      "patrol_run_id",
+      "scan_count",
+      "checkpoint_count"
+    ]
+  },
+  "34": {
+    "sql": "SELECT s.customer_id,s.site_id,u.user_id,COUNT(ps.patrol_scan_id) AS invalid_scans FROM patrol_scans ps JOIN sites s ON s.site_id=ps.site_id JOIN users u ON u.user_id=ps.user_id WHERE ps.sequence_ok=0 AND u.role_id=3 GROUP BY s.customer_id,s.site_id,u.user_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "user_id",
+      "invalid_scans"
+    ]
+  },
+  "35": {
+    "sql": "SELECT s.site_id,AVG(TIMESTAMPDIFF(MINUTE,pr.started_at,pr.ended_at)) AS avg_duration_minutes FROM sites s JOIN patrol_runs pr ON pr.site_id=s.site_id WHERE pr.ended_at IS NOT NULL AND pr.started_at IS NOT NULL GROUP BY s.site_id ORDER BY avg_duration_minutes DESC,s.site_id",
+    "ordered": true,
+    "columns": [
+      "site_id",
+      "avg_duration_minutes"
+    ]
+  },
+  "36": {
+    "sql": "SELECT DISTINCT u.user_id,ps.patrol_scan_id,ps.site_id AS scan_site,pr.site_id AS run_site FROM users u JOIN patrol_scans ps ON ps.user_id=u.user_id JOIN patrol_runs pr ON pr.patrol_run_id=ps.patrol_run_id WHERE u.role_id=3 AND ps.site_id<>pr.site_id",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "patrol_scan_id",
+      "scan_site",
+      "run_site"
+    ]
+  },
+  "37": {
+    "sql": "SELECT p.patrol_sequence_id,COUNT(DISTINCT pa.site_id) AS assigned_sites,COUNT(DISTINCT pa.shift_id) AS shifts,COUNT(DISTINCT pr.patrol_run_id) AS runs FROM patrol_sequences p LEFT JOIN patrol_assignments pa ON pa.patrol_sequence_id=p.patrol_sequence_id LEFT JOIN patrol_runs pr ON pr.patrol_sequence_id=p.patrol_sequence_id GROUP BY p.patrol_sequence_id",
+    "ordered": false,
+    "columns": [
+      "patrol_sequence_id",
+      "assigned_sites",
+      "shifts",
+      "runs"
+    ]
+  },
+  "38": {
+    "sql": "SELECT pr.patrol_run_id,s.site_id,u.user_id FROM patrol_runs pr JOIN sites s ON s.site_id=pr.site_id LEFT JOIN users u ON u.user_id=pr.user_id WHERE NOT EXISTS (SELECT 1 FROM patrol_scans ps WHERE ps.patrol_run_id=pr.patrol_run_id)",
+    "ordered": false,
+    "columns": [
+      "patrol_run_id",
+      "site_id",
+      "user_id"
+    ]
+  },
+  "39": {
+    "sql": "SELECT pr.patrol_run_id,COUNT(DISTINCT pss.patrol_checkpoint_id) AS assigned_checkpoints,COUNT(DISTINCT ps.patrol_checkpoint_id) AS scanned_checkpoints FROM patrol_runs pr LEFT JOIN patrol_sequence_steps pss ON pss.patrol_sequence_id=pr.patrol_sequence_id LEFT JOIN patrol_scans ps ON ps.patrol_run_id=pr.patrol_run_id GROUP BY pr.patrol_run_id",
+    "ordered": false,
+    "columns": [
+      "patrol_run_id",
+      "assigned_checkpoints",
+      "scanned_checkpoints"
+    ]
   },
   "40": {
-    "sql": "SELECT DISTINCT c.customer_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN patrol_assignments pa ON pa.site_id=s.site_id LEFT JOIN patrol_runs pr ON pr.site_id=s.site_id AND pr.started_at>=CURRENT_DATE - INTERVAL 30 DAY WHERE pr.patrol_run_id IS NULL"
+    "sql": "SELECT DISTINCT c.customer_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN patrol_assignments pa ON pa.site_id=s.site_id WHERE NOT EXISTS (SELECT 1 FROM patrol_runs pr JOIN sites inner_site ON inner_site.site_id=pr.site_id WHERE inner_site.customer_id=c.customer_id AND TIMESTAMPDIFF(DAY,pr.started_at,CURRENT_DATE) BETWEEN 0 AND 29)",
+    "ordered": false,
+    "columns": [
+      "customer_id"
+    ],
+    "interpretation": "Return customers with at least one site patrol assignment and no customer-site runs in the preceding 30 calendar days."
+  },
+  "41": {
+    "sql": "WITH gc AS (SELECT sh.site_id,COUNT(DISTINCT u.user_id) AS assigned_guards FROM shifts sh JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.site_id) SELECT c.customer_id,s.site_id,i.severity,COUNT(i.site_incident_id) AS incidents,COALESCE(gc.assigned_guards,0) AS assigned_guards FROM customers c JOIN sites s ON s.customer_id=c.customer_id LEFT JOIN site_incidents i ON i.site_id=s.site_id LEFT JOIN gc ON gc.site_id=s.site_id GROUP BY c.customer_id,s.site_id,i.severity,gc.assigned_guards",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "severity",
+      "incidents",
+      "assigned_guards"
+    ]
+  },
+  "42": {
+    "sql": "SELECT s.site_id,AVG(TIMESTAMPDIFF(MINUTE,i.occurred_at,i.resolved_at)) AS avg_resolution_minutes FROM sites s JOIN site_incidents i ON i.site_id=s.site_id WHERE i.occurred_at IS NOT NULL AND i.resolved_at IS NOT NULL GROUP BY s.site_id ORDER BY avg_resolution_minutes DESC,s.site_id",
+    "ordered": true,
+    "columns": [
+      "site_id",
+      "avg_resolution_minutes"
+    ]
+  },
+  "43": {
+    "sql": "SELECT DISTINCT i.site_incident_id,u.user_id,sh.shift_id FROM site_incidents i JOIN users u ON u.user_id=i.user_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE u.role_id=3 AND i.resolved_at IS NULL AND sh.starts_at>=CURRENT_DATE",
+    "ordered": false,
+    "columns": [
+      "site_incident_id",
+      "user_id",
+      "shift_id"
+    ],
+    "interpretation": "Unresolved means resolution timestamp is NULL; future includes today."
+  },
+  "44": {
+    "sql": "WITH ic AS (SELECT i.customer_id,COUNT(i.site_incident_id) AS incidents FROM site_incidents i GROUP BY i.customer_id), fc AS (SELECT f.customer_id,COUNT(f.worker_feedback_id) AS feedback_count FROM worker_feedback f GROUP BY f.customer_id) SELECT c.customer_id,COALESCE(ic.incidents,0) AS incidents,COALESCE(fc.feedback_count,0) AS feedback_count FROM customers c LEFT JOIN ic ON ic.customer_id=c.customer_id LEFT JOIN fc ON fc.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "incidents",
+      "feedback_count"
+    ]
+  },
+  "45": {
+    "sql": "SELECT v.vendor_id,COUNT(i.site_incident_id) AS incidents FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id LEFT JOIN site_incidents i ON i.user_id=u.user_id GROUP BY v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "incidents"
+    ]
+  },
+  "46": {
+    "sql": "SELECT COUNT(DISTINCT c.customer_id) AS customers FROM customers c JOIN site_incidents i ON i.customer_id=c.customer_id WHERE i.severity='high' AND NOT EXISTS (SELECT 1 FROM worker_feedback f WHERE f.customer_id=c.customer_id)",
+    "ordered": false,
+    "columns": [
+      "customers"
+    ],
+    "interpretation": "High severity means literal high; no feedback at any time."
+  },
+  "47": {
+    "sql": "SELECT s.site_id,s.customer_id,COUNT(i.site_incident_id) AS no_event_count FROM site_incidents i JOIN sites s ON s.site_id=i.site_id WHERE NOT EXISTS (SELECT 1 FROM site_incident_events e WHERE e.site_incident_id=i.site_incident_id) GROUP BY s.site_id,s.customer_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "customer_id",
+      "no_event_count"
+    ]
+  },
+  "48": {
+    "sql": "WITH ic AS (SELECT i.site_id,COUNT(i.site_incident_id) AS incidents FROM site_incidents i GROUP BY i.site_id), sc AS (SELECT x.site_id,COUNT(x.sos_incident_id) AS sos_count FROM sos_incidents x GROUP BY x.site_id) SELECT s.site_id,COALESCE(sc.sos_count,0) AS sos_count,COALESCE(ic.incidents,0) AS incidents FROM sites s LEFT JOIN ic ON ic.site_id=s.site_id LEFT JOIN sc ON sc.site_id=s.site_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "sos_count",
+      "incidents"
+    ]
+  },
+  "49": {
+    "sql": "SELECT u.user_id,AVG(p.composite_score) AS avg_score,COUNT(p.worker_performance_daily_id) AS daily_records FROM users u JOIN worker_performance_daily p ON p.user_id=u.user_id WHERE u.role_id=3 GROUP BY u.user_id HAVING COUNT(p.worker_performance_daily_id)>=5 ORDER BY avg_score DESC,u.user_id",
+    "ordered": true,
+    "columns": [
+      "user_id",
+      "avg_score",
+      "daily_records"
+    ]
+  },
+  "50": {
+    "sql": "WITH gc AS (SELECT s.customer_id,COUNT(DISTINCT u.user_id) AS assigned_guards FROM sites s JOIN shifts sh ON sh.site_id=s.site_id JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id WHERE u.role_id=3 GROUP BY s.customer_id), fc AS (SELECT f.customer_id,AVG(f.stars) AS avg_stars FROM worker_feedback f GROUP BY f.customer_id) SELECT c.customer_id,COALESCE(gc.assigned_guards,0) AS assigned_guards,fc.avg_stars FROM customers c LEFT JOIN gc ON gc.customer_id=c.customer_id LEFT JOIN fc ON fc.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "assigned_guards",
+      "avg_stars"
+    ]
+  },
+  "51": {
+    "sql": "WITH rt AS (SELECT r.customer_id,SUM(r.total_amount) AS run_total FROM invoice_runs r GROUP BY r.customer_id), lt AS (SELECT r.customer_id,SUM(l.line_total) AS line_total FROM invoice_runs r JOIN invoice_lines l ON l.invoice_run_id=r.invoice_run_id GROUP BY r.customer_id) SELECT c.customer_id,COALESCE(lt.line_total,0) AS line_total,COALESCE(rt.run_total,0) AS run_total FROM customers c LEFT JOIN rt ON rt.customer_id=c.customer_id LEFT JOIN lt ON lt.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "line_total",
+      "run_total"
+    ],
+    "interpretation": "Include every customer, all runs; use zeros when no rows."
+  },
+  "52": {
+    "sql": "SELECT r.invoice_run_id,c.customer_id FROM invoice_runs r JOIN customers c ON c.customer_id=r.customer_id WHERE NOT EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_run_id=r.invoice_run_id)",
+    "ordered": false,
+    "columns": [
+      "invoice_run_id",
+      "customer_id"
+    ]
+  },
+  "53": {
+    "sql": "SELECT r.invoice_run_id,c.customer_id,r.total_amount,COALESCE(SUM(p.amount),0) AS payments FROM invoice_runs r JOIN customers c ON c.customer_id=r.customer_id LEFT JOIN invoice_payments p ON p.invoice_run_id=r.invoice_run_id GROUP BY r.invoice_run_id,c.customer_id,r.total_amount HAVING COALESCE(SUM(p.amount),0)<r.total_amount",
+    "ordered": false,
+    "columns": [
+      "invoice_run_id",
+      "customer_id",
+      "total_amount",
+      "payments"
+    ]
+  },
+  "54": {
+    "sql": "SELECT r.customer_id,s.site_id,SUM(l.regular_hours) AS regular_hours,SUM(l.ot_hours) AS overtime_hours FROM invoice_lines l JOIN invoice_runs r ON r.invoice_run_id=l.invoice_run_id JOIN sites s ON s.site_id=l.site_id GROUP BY r.customer_id,s.site_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "regular_hours",
+      "overtime_hours"
+    ]
+  },
+  "55": {
+    "sql": "SELECT s.site_id,c.name AS customer_name,SUM(l.line_total) AS line_total FROM invoice_lines l JOIN sites s ON s.site_id=l.site_id JOIN customers c ON c.customer_id=s.customer_id GROUP BY s.site_id,c.name ORDER BY line_total DESC,s.site_id",
+    "ordered": true,
+    "columns": [
+      "site_id",
+      "customer_name",
+      "line_total"
+    ]
+  },
+  "56": {
+    "sql": "WITH bc AS (SELECT l.site_id,COUNT(DISTINCT l.user_id) AS billed FROM invoice_lines l GROUP BY l.site_id), gc AS (SELECT sh.site_id,COUNT(DISTINCT u.user_id) AS assigned FROM shifts sh JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.site_id) SELECT s.site_id,COALESCE(bc.billed,0) AS billed,COALESCE(gc.assigned,0) AS assigned FROM sites s LEFT JOIN bc ON bc.site_id=s.site_id LEFT JOIN gc ON gc.site_id=s.site_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "billed",
+      "assigned"
+    ]
+  },
+  "57": {
+    "sql": "SELECT l.invoice_line_id,s.site_id,s.customer_id AS site_customer,r.customer_id AS invoice_customer FROM invoice_lines l JOIN sites s ON s.site_id=l.site_id JOIN invoice_runs r ON r.invoice_run_id=l.invoice_run_id WHERE s.customer_id<>r.customer_id",
+    "ordered": false,
+    "columns": [
+      "invoice_line_id",
+      "site_id",
+      "site_customer",
+      "invoice_customer"
+    ]
+  },
+  "58": {
+    "sql": "WITH it AS (SELECT r.customer_id,SUM(r.total_amount) AS invoice_total FROM invoice_runs r GROUP BY r.customer_id), ct AS (SELECT n.customer_id,SUM(n.total_amount) AS credit_total FROM credit_notes n GROUP BY n.customer_id) SELECT c.customer_id,COALESCE(it.invoice_total,0) AS invoice_total,COALESCE(ct.credit_total,0) AS credit_total FROM customers c LEFT JOIN it ON it.customer_id=c.customer_id LEFT JOIN ct ON ct.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "invoice_total",
+      "credit_total"
+    ],
+    "interpretation": "Include all credit notes; stored status is synthetic. Assume a common currency in the test data."
+  },
+  "59": {
+    "sql": "SELECT DISTINCT l.user_id,r.invoice_run_id FROM invoice_lines l JOIN invoice_runs r ON r.invoice_run_id=l.invoice_run_id JOIN users u ON u.user_id=l.user_id WHERE NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.user_id=u.user_id AND a.work_date BETWEEN r.period_start AND r.period_end)",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "invoice_run_id"
+    ]
+  },
+  "60": {
+    "sql": "WITH periods AS (SELECT r.customer_id,r.period_start,r.period_end,SUM(COALESCE(r.total_regular_hours,0)+COALESCE(r.total_ot_hours,0)) AS invoiced_hours FROM invoice_runs r GROUP BY r.customer_id,r.period_start,r.period_end) SELECT periods.customer_id,periods.period_start,periods.period_end,periods.invoiced_hours,COALESCE(SUM(TIMESTAMPDIFF(MINUTE,a.clock_in_at,a.clock_out_at)/60.0),0) AS attendance_hours FROM periods LEFT JOIN sites s ON s.customer_id=periods.customer_id LEFT JOIN attendance_records a ON a.site_id=s.site_id AND a.work_date BETWEEN periods.period_start AND periods.period_end GROUP BY periods.customer_id,periods.period_start,periods.period_end,periods.invoiced_hours",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "period_start",
+      "period_end",
+      "invoiced_hours",
+      "attendance_hours"
+    ],
+    "interpretation": "Aggregate invoice run hours by exact customer/run date period, then match attendance work dates inclusively."
+  },
+  "61": {
+    "sql": "SELECT r.payroll_run_id,r.total_net,COALESCE(SUM(l.net_amount),0) AS line_net FROM payroll_runs r LEFT JOIN payroll_lines l ON l.payroll_run_id=r.payroll_run_id GROUP BY r.payroll_run_id,r.total_net",
+    "ordered": false,
+    "columns": [
+      "payroll_run_id",
+      "total_net",
+      "line_net"
+    ]
+  },
+  "62": {
+    "sql": "SELECT v.vendor_id,COALESCE(SUM(l.gross_amount),0) AS gross,COALESCE(SUM(l.net_amount),0) AS net FROM vendors v LEFT JOIN users u ON u.vendor_id=v.vendor_id LEFT JOIN payroll_lines l ON l.user_id=u.user_id GROUP BY v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "gross",
+      "net"
+    ]
+  },
+  "63": {
+    "sql": "SELECT DISTINCT u.user_id,r.payroll_run_id FROM payroll_lines l JOIN users u ON u.user_id=l.user_id JOIN payroll_runs r ON r.payroll_run_id=l.payroll_run_id WHERE NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.user_id=u.user_id AND a.work_date BETWEEN r.period_start AND r.period_end)",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "payroll_run_id"
+    ]
+  },
+  "64": {
+    "sql": "WITH pt AS (SELECT l.user_id,r.period_start,r.period_end,SUM(l.ot_hours) AS payroll_ot FROM payroll_lines l JOIN payroll_runs r ON r.payroll_run_id=l.payroll_run_id GROUP BY l.user_id,r.period_start,r.period_end), it AS (SELECT l.user_id,r.period_start,r.period_end,SUM(l.ot_hours) AS invoice_ot FROM invoice_lines l JOIN invoice_runs r ON r.invoice_run_id=l.invoice_run_id GROUP BY l.user_id,r.period_start,r.period_end) SELECT pt.user_id,pt.period_start AS payroll_start,pt.period_end AS payroll_end,it.period_start AS invoice_start,it.period_end AS invoice_end,pt.payroll_ot,it.invoice_ot FROM pt JOIN it ON it.user_id=pt.user_id AND it.period_start<=pt.period_end AND pt.period_start<=it.period_end",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "payroll_start",
+      "payroll_end",
+      "invoice_start",
+      "invoice_end",
+      "payroll_ot",
+      "invoice_ot"
+    ],
+    "interpretation": "One row per employee and overlapping payroll/invoice period pair. Compare whole-period totals, not prorated overlap."
+  },
+  "65": {
+    "sql": "SELECT DISTINCT u.user_id,r.payroll_run_id FROM payroll_lines l JOIN users u ON u.user_id=l.user_id JOIN payroll_runs r ON r.payroll_run_id=l.payroll_run_id WHERE NOT EXISTS (SELECT 1 FROM people_contracts pc WHERE pc.user_id=u.user_id AND pc.status='signed' AND pc.starts_at<=r.period_end AND (pc.ends_at IS NULL OR pc.ends_at>=r.period_start))",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "payroll_run_id"
+    ],
+    "interpretation": "Effective contract means signed and overlaps payroll period."
+  },
+  "66": {
+    "sql": "SELECT u.department,SUM(l.net_amount) AS net_total,COUNT(DISTINCT u.user_id) AS paid_employees FROM users u JOIN payroll_lines l ON l.user_id=u.user_id GROUP BY u.department ORDER BY net_total DESC,u.department",
+    "ordered": true,
+    "columns": [
+      "department",
+      "net_total",
+      "paid_employees"
+    ]
+  },
+  "67": {
+    "sql": "WITH pc AS (SELECT l.user_id,DATE_FORMAT(r.period_start,'%Y-%m') AS ym,SUM(l.regular_hours) AS payroll_hours FROM payroll_lines l JOIN payroll_runs r ON r.payroll_run_id=l.payroll_run_id GROUP BY l.user_id,DATE_FORMAT(r.period_start,'%Y-%m')), ac AS (SELECT a.user_id,DATE_FORMAT(a.work_date,'%Y-%m') AS ym,SUM(TIMESTAMPDIFF(MINUTE,a.clock_in_at,a.clock_out_at)/60.0) AS attendance_hours FROM attendance_records a WHERE a.clock_in_at IS NOT NULL AND a.clock_out_at IS NOT NULL GROUP BY a.user_id,DATE_FORMAT(a.work_date,'%Y-%m')), periods AS (SELECT pc.user_id,pc.ym FROM pc UNION SELECT ac.user_id,ac.ym FROM ac) SELECT periods.user_id,periods.ym,COALESCE(pc.payroll_hours,0) AS payroll_hours,COALESCE(ac.attendance_hours,0) AS attendance_hours FROM periods LEFT JOIN pc ON pc.user_id=periods.user_id AND pc.ym=periods.ym LEFT JOIN ac ON ac.user_id=periods.user_id AND ac.ym=periods.ym",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "ym",
+      "payroll_hours",
+      "attendance_hours"
+    ],
+    "interpretation": "Payroll month uses run start month; attendance month uses work date. Include months from either fact table."
+  },
+  "68": {
+    "sql": "SELECT DISTINCT u.user_id,r1.payroll_run_id AS first_run,r2.payroll_run_id AS second_run FROM users u JOIN payroll_lines a ON a.user_id=u.user_id JOIN payroll_lines b ON b.user_id=u.user_id AND a.payroll_run_id<b.payroll_run_id JOIN payroll_runs r1 ON r1.payroll_run_id=a.payroll_run_id JOIN payroll_runs r2 ON r2.payroll_run_id=b.payroll_run_id WHERE u.role_id=3 AND r1.period_start<=r2.period_end AND r2.period_start<=r1.period_end",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "first_run",
+      "second_run"
+    ],
+    "interpretation": "Presence in payroll lines is treated as payroll inclusion, not evidence of cash disbursement."
+  },
+  "69": {
+    "sql": "WITH it AS (SELECT l.user_id,SUM(l.line_total) AS billed FROM invoice_lines l GROUP BY l.user_id), pt AS (SELECT l.user_id,SUM(l.gross_amount) AS gross FROM payroll_lines l GROUP BY l.user_id) SELECT u.user_id,COALESCE(it.billed,0) AS billed,COALESCE(pt.gross,0) AS gross FROM users u LEFT JOIN it ON it.user_id=u.user_id LEFT JOIN pt ON pt.user_id=u.user_id WHERE u.role_id=3",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "billed",
+      "gross"
+    ]
+  },
+  "70": {
+    "sql": "WITH periods AS (SELECT DISTINCT r.period_start,r.period_end FROM payroll_runs r), ec AS (SELECT u.vendor_id,COUNT(DISTINCT u.user_id) AS active FROM users u WHERE u.status=1 GROUP BY u.vendor_id), pc AS (SELECT u.vendor_id,r.period_start,r.period_end,COUNT(DISTINCT u.user_id) AS paid FROM payroll_lines l JOIN payroll_runs r ON r.payroll_run_id=l.payroll_run_id JOIN users u ON u.user_id=l.user_id GROUP BY u.vendor_id,r.period_start,r.period_end) SELECT v.vendor_id,periods.period_start,periods.period_end,COALESCE(pc.paid,0) AS paid,COALESCE(ec.active,0) AS active FROM vendors v CROSS JOIN periods LEFT JOIN ec ON ec.vendor_id=v.vendor_id LEFT JOIN pc ON pc.vendor_id=v.vendor_id AND pc.period_start=periods.period_start AND pc.period_end=periods.period_end",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "period_start",
+      "period_end",
+      "paid",
+      "active"
+    ],
+    "interpretation": "Active employee count is the current snapshot, not a historical headcount for each payroll period."
+  },
+  "71": {
+    "sql": "SELECT DISTINCT u.user_id,cc.compliance_check_id,sh.shift_id FROM users u JOIN compliance_checks cc ON cc.user_id=u.user_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE u.role_id=3 AND cc.mandatory=1 AND cc.expires_at<CURRENT_DATE AND sh.starts_at>=CURRENT_DATE",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "compliance_check_id",
+      "shift_id"
+    ]
+  },
+  "72": {
+    "sql": "SELECT v.vendor_id,COUNT(u.user_id) AS unchecked_guards FROM vendors v LEFT JOIN users u ON u.vendor_id=v.vendor_id AND u.role_id=3 AND u.status=1 AND NOT EXISTS (SELECT 1 FROM compliance_checks cc WHERE cc.user_id=u.user_id) GROUP BY v.vendor_id",
+    "ordered": false,
+    "columns": [
+      "vendor_id",
+      "unchecked_guards"
+    ]
+  },
+  "73": {
+    "sql": "SELECT c.customer_id,COUNT(DISTINCT u.user_id) AS expired_guards FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id JOIN compliance_checks cc ON cc.user_id=u.user_id WHERE u.role_id=3 AND cc.mandatory=1 AND cc.expires_at<CURRENT_DATE GROUP BY c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "expired_guards"
+    ]
+  },
+  "74": {
+    "sql": "SELECT u.department,COUNT(DISTINCT CASE WHEN cc.compliance_check_id IS NOT NULL THEN u.user_id END) AS checked_employees,COUNT(DISTINCT CASE WHEN u.status=1 THEN u.user_id END) AS active_employees FROM users u LEFT JOIN compliance_checks cc ON cc.user_id=u.user_id GROUP BY u.department",
+    "ordered": false,
+    "columns": [
+      "department",
+      "checked_employees",
+      "active_employees"
+    ]
+  },
+  "75": {
+    "sql": "SELECT cc.compliance_check_id,u.user_id,COUNT(DISTINCT sh.site_id) AS site_count FROM compliance_checks cc JOIN users u ON u.user_id=cc.user_id JOIN shift_assignments sa ON sa.user_id=u.user_id JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE u.role_id=3 AND u.status=1 AND sa.status='deployed' AND cc.expires_at>=CURRENT_DATE AND TIMESTAMPDIFF(DAY,CURRENT_DATE,cc.expires_at)<=30 GROUP BY cc.compliance_check_id,u.user_id HAVING COUNT(DISTINCT sh.site_id)>1",
+    "ordered": false,
+    "columns": [
+      "compliance_check_id",
+      "user_id",
+      "site_count"
+    ],
+    "interpretation": "Expiring means today through 30 days ahead; deployed means still employed and deployment status confirmed."
+  },
+  "76": {
+    "sql": "SELECT cc.compliance_check_id,p.people_document_id,cc.expires_at AS check_expiry,p.expires_at AS document_expiry FROM compliance_checks cc JOIN people_documents p ON p.people_document_id=cc.people_document_id WHERE p.expires_at<cc.expires_at",
+    "ordered": false,
+    "columns": [
+      "compliance_check_id",
+      "people_document_id",
+      "check_expiry",
+      "document_expiry"
+    ]
+  },
+  "77": {
+    "sql": "SELECT DISTINCT u.user_id FROM users u JOIN compliance_checks cc ON cc.user_id=u.user_id WHERE u.role_id=3 AND cc.mandatory=1 AND NOT EXISTS (SELECT 1 FROM people_contracts pc WHERE pc.user_id=u.user_id AND pc.status='signed' AND pc.starts_at<=CURRENT_DATE AND (pc.ends_at IS NULL OR pc.ends_at>=CURRENT_DATE))",
+    "ordered": false,
+    "columns": [
+      "user_id"
+    ],
+    "interpretation": "Effective means signed and date covers today."
+  },
+  "78": {
+    "sql": "SELECT v.vendor_id,100.0*COUNT(DISTINCT CASE WHEN cc.compliance_check_id IS NOT NULL THEN u.user_id END)/COUNT(DISTINCT u.user_id) AS expired_pct FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id AND u.role_id=3 AND u.status=1 LEFT JOIN compliance_checks cc ON cc.user_id=u.user_id AND cc.mandatory=1 AND cc.expires_at<CURRENT_DATE GROUP BY v.vendor_id ORDER BY expired_pct DESC,v.vendor_id",
+    "ordered": true,
+    "columns": [
+      "vendor_id",
+      "expired_pct"
+    ],
+    "interpretation": "Denominator is currently active guards at each vendor with active guards."
+  },
+  "79": {
+    "sql": "SELECT c.customer_id FROM customers c JOIN sites s ON s.customer_id=c.customer_id JOIN shifts sh ON sh.site_id=s.site_id JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 LEFT JOIN compliance_checks cc ON cc.user_id=u.user_id AND cc.mandatory=1 GROUP BY c.customer_id HAVING COUNT(DISTINCT u.user_id)=COUNT(DISTINCT CASE WHEN cc.compliance_check_id IS NOT NULL THEN u.user_id END)",
+    "ordered": false,
+    "columns": [
+      "customer_id"
+    ],
+    "interpretation": "Include customers with at least one assigned guard; every guard must have at least one mandatory check."
+  },
+  "80": {
+    "sql": "SELECT s.customer_id,COUNT(DISTINCT co.compliance_override_id) AS overrides FROM compliance_overrides co JOIN shift_assignments sa ON sa.shift_id=co.shift_id AND sa.user_id=co.user_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 JOIN shifts sh ON sh.shift_id=sa.shift_id JOIN sites s ON s.site_id=sh.site_id GROUP BY s.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "overrides"
+    ]
+  },
+  "81": {
+    "sql": "WITH gc AS (SELECT sh.site_id,COUNT(DISTINCT u.user_id) AS guards FROM shifts sh JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.site_id) SELECT s.site_id,s.customer_id,COUNT(a.asset_id) AS assets,COALESCE(gc.guards,0) AS guards FROM sites s LEFT JOIN assets a ON a.site_id=s.site_id LEFT JOIN gc ON gc.site_id=s.site_id GROUP BY s.site_id,s.customer_id,gc.guards",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "customer_id",
+      "assets",
+      "guards"
+    ]
+  },
+  "82": {
+    "sql": "SELECT aa.asset_assignment_id,a.asset_id,aa.user_id,aa.site_id FROM asset_assignments aa JOIN assets a ON a.asset_id=aa.asset_id WHERE aa.status='active' AND NOT EXISTS (SELECT 1 FROM shift_assignments sa JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE sa.user_id=aa.user_id AND sh.site_id=aa.site_id AND sh.status=1 AND sh.starts_at<=CURRENT_TIMESTAMP AND sh.ends_at>CURRENT_TIMESTAMP)",
+    "ordered": false,
+    "columns": [
+      "asset_assignment_id",
+      "asset_id",
+      "user_id",
+      "site_id"
+    ],
+    "interpretation": "Active asset assignment uses state active; active shift means currently in progress by time and shift status=1."
+  },
+  "83": {
+    "sql": "SELECT aa.asset_assignment_id,a.asset_id,aa.site_id AS assignment_site,a.site_id AS master_site FROM asset_assignments aa JOIN assets a ON a.asset_id=aa.asset_id WHERE aa.site_id<>a.site_id",
+    "ordered": false,
+    "columns": [
+      "asset_assignment_id",
+      "asset_id",
+      "assignment_site",
+      "master_site"
+    ]
+  },
+  "84": {
+    "sql": "WITH vc AS (SELECT s.customer_id,COUNT(v.fleet_vehicle_id) AS vehicles FROM sites s JOIN fleet_vehicles v ON v.site_id=s.site_id GROUP BY s.customer_id), tc AS (SELECT s.customer_id,COUNT(t.transport_trip_id) AS trips FROM sites s JOIN transport_trips t ON t.origin_site_id=s.site_id GROUP BY s.customer_id) SELECT c.customer_id,COALESCE(vc.vehicles,0) AS vehicles,COALESCE(tc.trips,0) AS trips FROM customers c LEFT JOIN vc ON vc.customer_id=c.customer_id LEFT JOIN tc ON tc.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "vehicles",
+      "trips"
+    ]
+  },
+  "85": {
+    "sql": "SELECT u.user_id,u.vendor_id,COUNT(t.transport_trip_id) AS completed_trips FROM users u JOIN transport_trips t ON t.driver_user_id=u.user_id WHERE t.status='completed' GROUP BY u.user_id,u.vendor_id ORDER BY completed_trips DESC,u.user_id",
+    "ordered": true,
+    "columns": [
+      "user_id",
+      "vendor_id",
+      "completed_trips"
+    ]
+  },
+  "86": {
+    "sql": "WITH mc AS (SELECT m.fleet_vehicle_id,COUNT(m.fleet_mileage_log_id) AS mileage_logs FROM fleet_mileage_logs m GROUP BY m.fleet_vehicle_id), tc AS (SELECT t.fleet_vehicle_id,COUNT(t.transport_trip_id) AS trips FROM transport_trips t GROUP BY t.fleet_vehicle_id) SELECT v.fleet_vehicle_id,COALESCE(mc.mileage_logs,0) AS mileage_logs,COALESCE(tc.trips,0) AS trips FROM fleet_vehicles v LEFT JOIN mc ON mc.fleet_vehicle_id=v.fleet_vehicle_id LEFT JOIN tc ON tc.fleet_vehicle_id=v.fleet_vehicle_id",
+    "ordered": false,
+    "columns": [
+      "fleet_vehicle_id",
+      "mileage_logs",
+      "trips"
+    ]
+  },
+  "87": {
+    "sql": "SELECT v.fleet_vehicle_id,a.asset_id,v.site_id AS vehicle_site,a.site_id AS asset_site FROM fleet_vehicles v JOIN assets a ON a.asset_id=v.asset_id WHERE v.site_id<>a.site_id",
+    "ordered": false,
+    "columns": [
+      "fleet_vehicle_id",
+      "asset_id",
+      "vehicle_site",
+      "asset_site"
+    ]
+  },
+  "88": {
+    "sql": "SELECT t.transport_trip_id,o.site_id AS origin_site,d.site_id AS destination_site,o.customer_id AS origin_customer,d.customer_id AS destination_customer FROM transport_trips t JOIN sites o ON o.site_id=t.origin_site_id JOIN sites d ON d.site_id=t.destination_site_id WHERE o.customer_id<>d.customer_id",
+    "ordered": false,
+    "columns": [
+      "transport_trip_id",
+      "origin_site",
+      "destination_site",
+      "origin_customer",
+      "destination_customer"
+    ]
+  },
+  "89": {
+    "sql": "SELECT DISTINCT v.fleet_vehicle_id FROM fleet_vehicles v JOIN fleet_mileage_logs m ON m.fleet_vehicle_id=v.fleet_vehicle_id WHERE m.transport_trip_id IS NULL",
+    "ordered": false,
+    "columns": [
+      "fleet_vehicle_id"
+    ],
+    "interpretation": "At least one mileage log without a linked trip (NULL trip ID)."
+  },
+  "90": {
+    "sql": "SELECT c.customer_id,COUNT(DISTINCT a.asset_id) AS total_assets,COUNT(DISTINCT CASE WHEN aa.asset_assignment_id IS NULL THEN a.asset_id END) AS never_assigned FROM customers c JOIN sites s ON s.customer_id=c.customer_id LEFT JOIN assets a ON a.site_id=s.site_id LEFT JOIN asset_assignments aa ON aa.asset_id=a.asset_id GROUP BY c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "total_assets",
+      "never_assigned"
+    ]
+  },
+  "91": {
+    "sql": "SELECT c.customer_id,s.site_id,COUNT(v.visitor_log_id) AS visits,COUNT(DISTINCT v.host_user_id) AS hosts FROM customers c JOIN sites s ON s.customer_id=c.customer_id LEFT JOIN visitor_logs v ON v.site_id=s.site_id AND v.check_in_at IS NOT NULL GROUP BY c.customer_id,s.site_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "site_id",
+      "visits",
+      "hosts"
+    ],
+    "interpretation": "Count records that have a check-in timestamp."
+  },
+  "92": {
+    "sql": "SELECT v.visitor_log_id,s.site_id,u.user_id AS host_user_id FROM visitor_logs v JOIN sites s ON s.site_id=v.site_id LEFT JOIN users u ON u.user_id=v.host_user_id WHERE v.check_in_at IS NOT NULL AND v.check_out_at IS NULL",
+    "ordered": false,
+    "columns": [
+      "visitor_log_id",
+      "site_id",
+      "host_user_id"
+    ]
+  },
+  "93": {
+    "sql": "SELECT v.visitor_log_id,v.host_user_id,v.site_id FROM visitor_logs v JOIN sites s ON s.site_id=v.site_id WHERE v.check_in_at IS NOT NULL AND v.host_user_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM shift_assignments sa JOIN shifts sh ON sh.shift_id=sa.shift_id WHERE sa.user_id=v.host_user_id AND sh.site_id=s.site_id AND sh.starts_at<=v.check_in_at AND sh.ends_at>v.check_in_at)",
+    "ordered": false,
+    "columns": [
+      "visitor_log_id",
+      "host_user_id",
+      "site_id"
+    ]
+  },
+  "94": {
+    "sql": "WITH fc AS (SELECT f.user_id,COUNT(f.stars) AS ratings FROM worker_feedback f GROUP BY f.user_id), pc AS (SELECT p.user_id,COUNT(p.worker_performance_daily_id) AS daily_records FROM worker_performance_daily p GROUP BY p.user_id) SELECT u.user_id,COALESCE(fc.ratings,0) AS ratings,COALESCE(pc.daily_records,0) AS daily_records FROM users u LEFT JOIN fc ON fc.user_id=u.user_id LEFT JOIN pc ON pc.user_id=u.user_id",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "ratings",
+      "daily_records"
+    ]
+  },
+  "95": {
+    "sql": "SELECT v.vendor_id,AVG(f.stars) AS avg_stars,COUNT(DISTINCT u.user_id) AS rated_employees FROM vendors v JOIN users u ON u.vendor_id=v.vendor_id JOIN worker_feedback f ON f.user_id=u.user_id WHERE f.stars IS NOT NULL GROUP BY v.vendor_id ORDER BY avg_stars DESC,v.vendor_id",
+    "ordered": true,
+    "columns": [
+      "vendor_id",
+      "avg_stars",
+      "rated_employees"
+    ]
+  },
+  "96": {
+    "sql": "WITH pc AS (SELECT p.user_id,SUM(p.points) AS points FROM worker_points_ledger p GROUP BY p.user_id), rc AS (SELECT r.user_id,COUNT(r.worker_reward_claim_id) AS claims FROM worker_reward_claims r GROUP BY r.user_id) SELECT u.user_id,COALESCE(pc.points,0) AS points,COALESCE(rc.claims,0) AS claims FROM users u LEFT JOIN pc ON pc.user_id=u.user_id LEFT JOIN rc ON rc.user_id=u.user_id WHERE u.role_id=3",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "points",
+      "claims"
+    ]
+  },
+  "97": {
+    "sql": "SELECT DISTINCT c.customer_id FROM customers c JOIN worker_feedback f ON f.customer_id=c.customer_id WHERE NOT EXISTS (SELECT 1 FROM site_incidents i WHERE i.customer_id=c.customer_id AND TIMESTAMPDIFF(DAY,i.occurred_at,CURRENT_DATE) BETWEEN 0 AND 29) AND TIMESTAMPDIFF(DAY,f.created_at,CURRENT_DATE) BETWEEN 0 AND 29",
+    "ordered": false,
+    "columns": [
+      "customer_id"
+    ],
+    "interpretation": "Feedback and incidents both use the last 30 calendar days ending today."
+  },
+  "98": {
+    "sql": "WITH vc AS (SELECT v.site_id,COUNT(DISTINCT v.host_user_id) AS hosts FROM visitor_logs v WHERE v.check_in_at IS NOT NULL GROUP BY v.site_id), gc AS (SELECT sh.site_id,COUNT(DISTINCT u.user_id) AS guards FROM shifts sh JOIN shift_assignments sa ON sa.shift_id=sh.shift_id JOIN users u ON u.user_id=sa.user_id AND u.role_id=3 GROUP BY sh.site_id) SELECT s.site_id,COALESCE(vc.hosts,0) AS hosts,COALESCE(gc.guards,0) AS guards FROM sites s LEFT JOIN vc ON vc.site_id=s.site_id LEFT JOIN gc ON gc.site_id=s.site_id",
+    "ordered": false,
+    "columns": [
+      "site_id",
+      "hosts",
+      "guards"
+    ],
+    "interpretation": "Visitor hosts are hosts on checked-in visits."
+  },
+  "99": {
+    "sql": "SELECT u.user_id,COUNT(DISTINCT f.site_id) AS sites FROM users u JOIN worker_feedback f ON f.user_id=u.user_id JOIN sites s ON s.site_id=f.site_id WHERE f.stars>=4 AND NOT EXISTS (SELECT 1 FROM worker_points_ledger p WHERE p.user_id=u.user_id) GROUP BY u.user_id HAVING COUNT(DISTINCT f.site_id)>1",
+    "ordered": false,
+    "columns": [
+      "user_id",
+      "sites"
+    ],
+    "interpretation": "Positive means 4 or 5 stars; multiple sites means distinct site IDs, and no ledger entry of any kind."
+  },
+  "100": {
+    "sql": "WITH fc AS (SELECT f.customer_id,AVG(f.stars) AS avg_stars FROM worker_feedback f GROUP BY f.customer_id), vc AS (SELECT s.customer_id,COUNT(v.visitor_log_id) AS visits FROM sites s JOIN visitor_logs v ON v.site_id=s.site_id WHERE v.check_in_at IS NOT NULL GROUP BY s.customer_id), ic AS (SELECT i.customer_id,COUNT(i.site_incident_id) AS incidents FROM site_incidents i GROUP BY i.customer_id) SELECT c.customer_id,fc.avg_stars,COALESCE(vc.visits,0) AS visits,COALESCE(ic.incidents,0) AS incidents FROM customers c LEFT JOIN fc ON fc.customer_id=c.customer_id LEFT JOIN vc ON vc.customer_id=c.customer_id LEFT JOIN ic ON ic.customer_id=c.customer_id",
+    "ordered": false,
+    "columns": [
+      "customer_id",
+      "avg_stars",
+      "visits",
+      "incidents"
+    ],
+    "interpretation": "Use checked-in visitor records, ordinary site incidents, and independent customer aggregates."
   }
 }

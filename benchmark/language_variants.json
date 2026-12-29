@@ -1,0 +1,12 @@
+{
+  "2": {"roman_urdu": "Mujhe woh shifts batao jin mein assigned guards required headcount se kam hain, site aur customer ke sath.", "urdu": "وہ شفٹیں دکھائیں جن میں تعینات گارڈز کی تعداد مطلوبہ تعداد سے کم ہے، سائٹ اور کسٹمر کے ساتھ۔"},
+  "7": {"roman_urdu": "Active guards jin ki koi deployed assignment nahi hai unko vendor ke sath dikhao.", "urdu": "فعال گارڈز دکھائیں جن کی کوئی ڈیپلائیڈ اسائنمنٹ نہیں ہے، ان کے وینڈر کے ساتھ۔"},
+  "11": {"roman_urdu": "Har customer ki scheduled distinct assignments aur attendance wali assignments ka muqabla kro.", "urdu": "ہر کسٹمر کی منفرد شیڈول شدہ اسائنمنٹس اور حاضری ریکارڈ والی اسائنمنٹس کا موازنہ کریں۔"},
+  "22": {"roman_urdu": "Approved chutti ke dauran jin guards ki scheduled shift overlap krti hai unki site aur customer batao.", "urdu": "منظور شدہ چھٹی کے دوران شیڈول شدہ شفٹ والے گارڈز کو سائٹ اور کسٹمر کے ساتھ دکھائیں۔"},
+  "33": {"roman_urdu": "Har patrol run ke scans ki tadaad aur sequence checkpoints ki tadaad compare kro.", "urdu": "ہر پٹرول رن کے اسکینز کی تعداد کا سیکوئنس چیک پوائنٹس کی تعداد سے موازنہ کریں۔"},
+  "44": {"roman_urdu": "Har customer ke incidents aur feedback ki alag alag counting kr ke compare kro.", "urdu": "ہر کسٹمر کے واقعات اور فیڈبیک کی تعداد الگ الگ شمار کر کے موازنہ کریں۔"},
+  "56": {"roman_urdu": "Har site ke billed users aur assigned guards ki tadaad compare kro, duplicate joins se totals na barhao.", "urdu": "ہر سائٹ پر بل شدہ صارفین اور تعینات گارڈز کی تعداد کا موازنہ کریں، جوائنز کی وجہ سے تعداد میں اضافہ نہ ہو۔"},
+  "69": {"roman_urdu": "Har guard ki invoiced line total aur payroll gross amount alag aggregates se compare kro.", "urdu": "ہر گارڈ کی انوائس لائن کی کل رقم اور پے رول کی مجموعی رقم کا الگ ایگریگیٹس سے موازنہ کریں۔"},
+  "79": {"roman_urdu": "Woh customers batao jahan har assigned guard ka kam az kam aik mandatory compliance check hai.", "urdu": "وہ کسٹمر دکھائیں جہاں ہر تعینات گارڈ کا کم از کم ایک لازمی کمپلائنس چیک موجود ہے۔"},
+  "100": {"roman_urdu": "Har customer ki average feedback rating, visitor visits aur incidents alag aggregate kr ke compare kro.", "urdu": "ہر کسٹمر کی اوسط فیڈبیک ریٹنگ، وزیٹر وزٹس اور واقعات کی تعداد الگ الگ ایگریگیٹ کر کے موازنہ کریں۔"}
+}
