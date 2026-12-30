@@ -1,6 +1,7 @@
 """Global response controller; database results never go to a response LLM."""
 import re
 from .nlu import _GREETING
+from .comparison import compare
 
 _TEXT={
  "english":{"greet":"Hello! How can I help with security operations?","help":"Ask me about authorized database records, company documents, combined evidence, or reports.","clarify":"Please clarify which records, document, or time period you mean.","out":"That request is outside the read-only security assistant's capabilities.","db":"Database result","empty":"No matching records were found.","more":"See the complete data table.","unavailable":"I could not obtain a verified result.","doc":"Document evidence","partial":"These are separate evidence sources; a cross-source conclusion has not been verified.","report":"Report generated.","report_error":"The requested report format could not be generated."},
@@ -34,12 +35,27 @@ def respond(state,gateway):
             sections.append(t["db"]+": "+preview+("\n"+t["more"] if len(db["rows"])>3 else ""))
     if intent in {"TEXT_TO_DOCUMENTS","HYBRID_QUERY"}:
         sections.append(t["doc"]+": "+(doc["answer"] if doc.get("status")=="ok" else t["unavailable"]))
+    comparison=None
     if intent=="HYBRID_QUERY":
-        sections.append(t["partial"])
-        status="partial" if "ok" in {db.get("status"),doc.get("status")} else "error"
+        comparison=compare(state)
+        if comparison:
+            actual,threshold,gap=(comparison[k] for k in ("actual","threshold","gap"))
+            bound=comparison["direction"]
+            cites=" ".join(f"[{i}]" for i in comparison["citation_indices"])
+            met=comparison["met"]
+            if u["language"]=="urdu":
+                conclusion=f"تصدیق شدہ موازنہ: اصل تعداد {actual}، {'کم از کم' if bound=='minimum' else 'زیادہ سے زیادہ'} حد {threshold}۔ {'حد پوری ہے' if met else f'حد سے فرق {gap} ہے'}۔ {cites}"
+            elif u["language"]=="roman_urdu":
+                conclusion=f"Verified comparison: actual count {actual}, {bound} policy limit {threshold}. {'Limit poori hai' if met else f'Limit se farq {gap} hai'}. {cites}"
+            else:
+                conclusion=f"Verified comparison: actual count {actual}; {bound} policy threshold {threshold}. "+("Threshold met." if met else f"Threshold not met; {'shortfall' if bound=='minimum' else 'excess'} of {gap}.")+f" {cites}"
+            sections.append(conclusion);status="ok"
+        else:
+            sections.append(t["partial"])
+            status="partial" if "ok" in {db.get("status"),doc.get("status")} else "error"
     elif intent=="REPORT_GENERATION":
         sections.append(t["report"] if report.get("status")=="ok" else t["report_error"])
         status="ok" if report.get("status")=="ok" else "partial" if db.get("status")=="ok" else "error"
     elif intent=="TEXT_TO_SQL":status="ok" if db.get("status")=="ok" else db.get("status","error")
     else:status="ok" if doc.get("status")=="ok" else doc.get("status","error")
-    return {"answer":"\n\n".join(sections),"status":status,"usage":usage}
+    return {"answer":"\n\n".join(sections),"status":status,"usage":usage,"comparison":comparison}

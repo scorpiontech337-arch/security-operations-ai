@@ -13,6 +13,7 @@ from .nlu import understand
 from .adapters import database,documents
 from .response import respond
 from .reports import create_report
+from .resilience import ResilientGateway,start_stats,finish_stats
 from .memory import ConversationMemory,owner_thread,thread_lock,advance
 
 def one_node(name,func):
@@ -22,9 +23,9 @@ def one_node(name,func):
 
 class Chatbot:
     def __init__(self,saver,gateway=None,engine_factory=TextToSQLEngine,retriever=rag.retrieve,settings_factory=get_settings,clock=date.today):
-        self.gateway=gateway or OpenRouterGateway()
+        self.gateway=ResilientGateway(gateway or OpenRouterGateway(), min_interval=1.0 if gateway is None else 0.0)
         self.memory=ConversationMemory(saver)
-        self.engine_factory=engine_factory
+        self.engine_factory=(lambda: TextToSQLEngine(gateway=self.gateway)) if engine_factory is TextToSQLEngine else engine_factory
         self.retriever=retriever
         self.settings_factory=settings_factory
         self.clock=clock
@@ -71,7 +72,11 @@ class Chatbot:
         key=owner_thread(user_id,role,business_user_id,tid)
         with thread_lock(key):
             mem=self.memory.read(key)
-            state=self.graph.invoke({"question":question.strip(),"memory":mem,"user_id":user_id,"role":role,"business_user_id":business_user_id})
+            token=start_stats()
+            try:
+                state=self.graph.invoke({"question":question.strip(),"memory":mem,"user_id":user_id,"role":role,"business_user_id":business_user_id})
+            finally:
+                provider_stats=finish_stats(token)
             u=state["understanding"];db,doc=state.get("db",{}),state.get("doc",{})
             memory_status=state["status"]
             if u["intent"]=="HYBRID_QUERY" and db.get("status")==doc.get("status")=="ok":
@@ -81,5 +86,5 @@ class Chatbot:
             self.memory.save(key,advance(mem,question,u,memory_status))
             return {"thread_id":str(tid),"intent":u["intent"],"language":u["language"],"resolved_question":u["resolved_question"],"status":state["status"],"answer":state["answer"],
                     "data":db.get("rows",[]),"columns":db.get("columns",[]),"citations":doc.get("citations",[]),"report":state.get("report"),
-                    "verification":{"database":db.get("verification"),"document":doc.get("assurance"),"db_status":db.get("status"),"doc_status":doc.get("status")},
-                    "usage":{"nlu_calls":state.get("usage",{}).get("nlu_calls",0),"sql":db.get("usage",{}),"document_calls":doc.get("usage",0),"response_calls":state.get("usage",{}).get("response_calls",0)}}
+                    "verification":{"database":db.get("verification"),"document":doc.get("assurance"),"db_status":db.get("status"),"doc_status":doc.get("status"),"db_failure_kind":db.get("failure_kind"),"doc_failure_kind":doc.get("failure_kind"),"comparison":state.get("comparison")},
+                    "usage":{"nlu_calls":state.get("usage",{}).get("nlu_calls",0),"sql":db.get("usage",{}),"document_calls":doc.get("usage",0),"response_calls":state.get("usage",{}).get("response_calls",0),"provider":provider_stats}}

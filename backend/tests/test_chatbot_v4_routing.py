@@ -70,8 +70,8 @@ def test_contextual_date_replacement_and_language():
     q="Ab October 2026 wali shifts ke names dikhao"
     resolved="List names of shifts starting in October 2026"
     u,c,g=route(q,active,plan("TEXT_TO_SQL",resolved,db=resolved,follow=True))
-    assert u.language=="roman_urdu" and u.db_question==resolved and u.followup
-    assert "November" in str(g.calls)
+    assert u.language=="roman_urdu" and u.db_question.rstrip(".")==resolved and u.followup
+    assert c==0 and not g.calls and "November" not in u.db_question
 
 def test_document_and_hybrid_contract():
     u,c,_=route("Can you tell me the annual leave policy?")

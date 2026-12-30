@@ -61,6 +61,32 @@ def _simple_db(q):
         return f"How many {entity} are there in total?"
     return None
 
+_MONTHS="January|February|March|April|May|June|July|August|September|October|November|December"
+
+def _explicit_refinement(q, prior):
+    # A specified replacement month + entity + projection is standalone.
+    # Never propagate the previous date or unknown filters.
+    m=re.fullmatch(rf"(?:ab |now )?({_MONTHS}) (20\d{{2}}) (?:wali|walay|wale) (shifts?|sites?|guards?) (?:ke|ki) (?:names|naam) (?:dikhao|batao|btao)[?.! ]*",q,re.I)
+    if m and m.group(3).lower().startswith("shift"):
+        month,year,_=m.groups()
+        return f"List names of shifts starting in {month.title()} {year}."
+    m=re.fullmatch(r"(?:what|how) about all (sites|vendors|customers) combined[?.! ]+((?:count|how many|sum|total) .+?)[?.! ]*",q,re.I)
+    if m:
+        dimension,request=m.groups()
+        return f"{request} across all {dimension.lower()} combined as one overall total, not grouped by {dimension.lower()}."
+    if prior and re.fullmatch(r"(?:sirf|only) unassigned(?: walay| wale| ones| shifts)?[?.! ]*",q,re.I) and re.search(r"\bshifts?\b",prior,re.I):
+        if not re.search(r"\b(?:assigned shifts|assigned to|assignment record)\b",prior,re.I):
+            return prior.rstrip(".? ") + ". Restrict to shifts with no shift assignment record."
+    return None
+
+def _projection_contract(q):
+    # V3's public natural-language output contract expresses names and
+    # counts explicitly. Do not substitute ID dimensions for named output.
+    if re.search(r"\b(?:site names?|names? of (?:all |every |each )?sites?)\b",q,re.I) and re.search(r"\b(?:count|number of)\b",q,re.I) and re.search(r"\bdistinct guards? (?:assigned|have been assigned)\b",q,re.I) and re.search(r"\b(?:each|every|all|per|by)\b",q,re.I):
+        if len(re.findall(r"\b(?:count|number of|sum|total|average)\b",q,re.I))==1 and not re.search(r"\b(?:return (?:these|the following) columns in order|customer names?|site ids?|vendor names?|shift names?|hours|payroll|attendance|overtime|incident|revenue)\b",q,re.I):
+            return q.rstrip(".? ") + ". Return these columns in order: site_name, assigned_guard_count."
+    return q
+
 def _explicit_report(q):
     """Strip only a leading report wrapper; keep the requested scope intact."""
     m=re.fullmatch(r"(?:please )?(?:create|generate|make|prepare)(?: me)? (?:a |an |the )?(?:(?:pdf|csv|excel|xlsx) )?report (?:of|for|on|with) (.+?)[?.! ]*",q,re.I)
@@ -111,6 +137,9 @@ def understand(question,memory,gateway,reference_date):
     if report_requested and re.search(_EXPORT,q,re.I):
         if not prior:return _clarify(q,lang),0
         return _direct(q,lang,"REPORT_GENERATION",db_question=prior,followup=True,report_format=_report_format(q)),0
+    refinement=_explicit_refinement(q,prior)
+    if refinement:
+        return _direct(refinement,lang,"TEXT_TO_SQL",db_question=refinement,followup=bool(prior or pending)),0
     simple=_simple_db(q)
     if simple:return _direct(simple,lang,"TEXT_TO_SQL",db_question=simple),0
     if referential and not active and not pending and not explicit_domain:return _clarify(q,lang),0
@@ -138,7 +167,7 @@ def understand(question,memory,gateway,reference_date):
         return _direct(report_query,lang,"REPORT_GENERATION",db_question=report_query,report_format=_report_format(q)),0
     if lang=="english" and independent and not hybrid and not report_requested and re.match(_ASK,q,re.I) and not _NUM.search(q):
         if doc and not db:return _direct(q,lang,"TEXT_TO_DOCUMENTS",doc_question=q),0
-        if db and not doc:return _direct(q,lang,"TEXT_TO_SQL",db_question=q),0
+        if db and not doc:return _direct(q,lang,"TEXT_TO_SQL",db_question=_projection_contract(q)),0
     # Only expose scope to the model if the current wording actually depends on it.
     context=active if contextual else {}
     pending_context=pending if contextual else ""
@@ -166,7 +195,7 @@ Database facts route to TEXT_TO_SQL. Policy entitlements, procedures and documen
         if result.intent in {"TEXT_TO_DOCUMENTS","HYBRID_QUERY"} and not result.doc_question:return _clarify(q,lang),1
         if not _numbers_valid(result,q,context,pending_context,reference_date):return _clarify(q,lang),1
         if result.intent=="REPORT_GENERATION" and _report_format(q)!="table":result.report_format=_report_format(q)
-        if not result.followup and result.intent=="TEXT_TO_SQL" and lang=="english":result.db_question=q
+        if not result.followup and result.intent=="TEXT_TO_SQL" and lang=="english":result.db_question=_projection_contract(q)
         if not result.followup and result.intent=="TEXT_TO_DOCUMENTS" and lang=="english":result.doc_question=q
         return result,1
     except Exception as exc:
@@ -174,6 +203,6 @@ Database facts route to TEXT_TO_SQL. Policy entitlements, procedures and documen
         if independent and doc and not hybrid and not report_requested:
             return _direct(q,lang,"TEXT_TO_DOCUMENTS",doc_question=q),1
         if independent and lang=="english" and not report_requested and re.match(_ASK,q,re.I):
-            if db and not doc:return _direct(q,lang,"TEXT_TO_SQL",db_question=q),1
+            if db and not doc:return _direct(q,lang,"TEXT_TO_SQL",db_question=_projection_contract(q)),1
             if doc and not db:return _direct(q,lang,"TEXT_TO_DOCUMENTS",doc_question=q),1
         return _clarify(q,lang),1

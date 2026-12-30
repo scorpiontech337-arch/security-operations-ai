@@ -54,4 +54,5 @@ class Turn(TypedDict,total=False):
     answer: str
     status: str
     report: dict
+    comparison: dict | None
     usage: dict
