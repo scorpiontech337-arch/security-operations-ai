@@ -1,0 +1,37 @@
+from typing import Literal, TypedDict
+from pydantic import BaseModel, ConfigDict, Field
+
+Intent = Literal["GENERAL_CHAT", "TEXT_TO_SQL", "TEXT_TO_DOCUMENTS", "HYBRID_QUERY", "REPORT_GENERATION", "HELP", "CLARIFICATION", "OUT_OF_SCOPE"]
+Language = Literal["english", "urdu", "roman_urdu"]
+
+class Understanding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    intent: Intent
+    language: Language
+    resolved_question: str = Field(min_length=1,max_length=6000)
+    followup: bool = False
+    db_question: str = Field(default="",max_length=6000)
+    doc_question: str = Field(default="",max_length=6000)
+    report_format: Literal["csv","xlsx","pdf","table"] = "table"
+    clarification: str = Field(default="",max_length=1000)
+    entities: list[str] = Field(default_factory=list,max_length=24)
+
+class Memory(TypedDict,total=False):
+    active: dict
+    pending: str
+    recent: list[dict]
+    turn_count: int
+
+class Turn(TypedDict,total=False):
+    question: str
+    user_id: int
+    role: str
+    business_user_id: int | None
+    memory: Memory
+    understanding: dict
+    db: dict
+    doc: dict
+    answer: str
+    status: str
+    report: dict
+    usage: dict

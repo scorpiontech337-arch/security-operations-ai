@@ -1,0 +1,45 @@
+"""Global response controller; database results never go to a response LLM."""
+import re
+from .nlu import _GREETING
+
+_TEXT={
+ "english":{"greet":"Hello! How can I help with security operations?","help":"Ask me about authorized database records, company documents, combined evidence, or reports.","clarify":"Please clarify which records, document, or time period you mean.","out":"That request is outside the read-only security assistant's capabilities.","db":"Database result","empty":"No matching records were found.","more":"See the complete data table.","unavailable":"I could not obtain a verified result.","doc":"Document evidence","partial":"These are separate evidence sources; a cross-source conclusion has not been verified.","report":"Report generated.","report_error":"The requested report format could not be generated."},
+ "roman_urdu":{"greet":"Assalam-o-Alaikum! Security operations mein kya madad chahiye?","help":"Database records, company documents, combined evidence ya reports ke bare mein pooch sakte hain.","clarify":"Zara clarify karein: kaun se records, document ya time period chahiye?","out":"Yeh request read-only security assistant ke scope mein nahi hai.","db":"Database ka result","empty":"Koi matching record nahi mila.","more":"Complete data table dekhein.","unavailable":"Verified result hasil nahi ho saka.","doc":"Document evidence","partial":"Yeh alag evidence sources hain; inka combined conclusion verify nahi hua.","report":"Report generate ho gayi.","report_error":"Requested report format generate nahi ho saka."},
+ "urdu":{"greet":"السلام علیکم! سیکیورٹی آپریشنز میں کیسے مدد کروں؟","help":"مجاز ڈیٹا بیس ریکارڈ، کمپنی کی دستاویزات یا رپورٹس کے بارے میں پوچھیں۔","clarify":"براہ کرم واضح کریں کہ کون سے ریکارڈ، دستاویز یا مدت مطلوب ہے۔","out":"یہ درخواست صرف پڑھنے والے سیکیورٹی اسسٹنٹ کے دائرہ کار سے باہر ہے۔","db":"ڈیٹا بیس کا نتیجہ","empty":"کوئی متعلقہ ریکارڈ نہیں ملا۔","more":"مکمل جدول دیکھیں۔","unavailable":"تصدیق شدہ نتیجہ حاصل نہیں ہو سکا۔","doc":"دستاویزی شواہد","partial":"یہ الگ شواہد ہیں؛ مشترکہ نتیجے کی تصدیق نہیں ہوئی۔","report":"رپورٹ بن گئی۔","report_error":"مطلوبہ فارمیٹ میں رپورٹ نہیں بن سکی۔"}
+}
+
+def respond(state,gateway):
+    u=state["understanding"];intent=u["intent"];t=_TEXT[u["language"]]
+    db,doc=state.get("db") or {},state.get("doc") or {}
+    report=state.get("report") or {};usage=dict(state.get("usage",{}))
+    if intent in {"HELP","CLARIFICATION","OUT_OF_SCOPE"}:
+        key={"HELP":"help","CLARIFICATION":"clarify","OUT_OF_SCOPE":"out"}[intent]
+        return {"answer":t[key],"status":"clarification" if key=="clarify" else "ok" if key=="help" else "out_of_scope","usage":usage}
+    if intent=="GENERAL_CHAT":
+        if re.fullmatch(_GREETING,state["question"],re.I):
+            return {"answer":t["greet"],"status":"ok","usage":usage}
+        try:
+            usage["response_calls"]=1
+            body=gateway.chat(task="response",messages=[{"role":"system","content":"Respond briefly to conversation only in the requested language. Do not provide company facts, policy, personal records or SQL. If business data is needed, ask for clarification."},{"role":"user","content":f"Language: {u['language']}\nMessage: {state['question']}"}])
+            answer=body["choices"][0]["message"]["content"].strip()
+            if answer and len(answer)<=2000:return {"answer":answer,"status":"ok","usage":usage}
+        except Exception:pass
+        return {"answer":t["greet"],"status":"ok","usage":usage}
+    sections=[]
+    if intent in {"TEXT_TO_SQL","HYBRID_QUERY","REPORT_GENERATION"}:
+        if db.get("status")!="ok":sections.append(t["db"]+": "+t["unavailable"])
+        elif not db["rows"]:sections.append(t["db"]+": "+t["empty"])
+        else:
+            preview=" | ".join(", ".join(f"{c}={r.get(c)}" for c in db["columns"]) for r in db["rows"][:3])
+            sections.append(t["db"]+": "+preview+("\n"+t["more"] if len(db["rows"])>3 else ""))
+    if intent in {"TEXT_TO_DOCUMENTS","HYBRID_QUERY"}:
+        sections.append(t["doc"]+": "+(doc["answer"] if doc.get("status")=="ok" else t["unavailable"]))
+    if intent=="HYBRID_QUERY":
+        sections.append(t["partial"])
+        status="partial" if "ok" in {db.get("status"),doc.get("status")} else "error"
+    elif intent=="REPORT_GENERATION":
+        sections.append(t["report"] if report.get("status")=="ok" else t["report_error"])
+        status="ok" if report.get("status")=="ok" else "partial" if db.get("status")=="ok" else "error"
+    elif intent=="TEXT_TO_SQL":status="ok" if db.get("status")=="ok" else db.get("status","error")
+    else:status="ok" if doc.get("status")=="ok" else doc.get("status","error")
+    return {"answer":"\n\n".join(sections),"status":status,"usage":usage}
