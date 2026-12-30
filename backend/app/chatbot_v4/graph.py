@@ -76,6 +76,8 @@ class Chatbot:
             memory_status=state["status"]
             if u["intent"]=="HYBRID_QUERY" and db.get("status")==doc.get("status")=="ok":
                 memory_status="ok"  # source scope only; conclusion remains partial
+            if u["intent"]=="REPORT_GENERATION" and db.get("status")=="ok":
+                memory_status="ok"  # verified scope remains usable even if rendering fails
             self.memory.save(key,advance(mem,question,u,memory_status))
             return {"thread_id":str(tid),"intent":u["intent"],"language":u["language"],"resolved_question":u["resolved_question"],"status":state["status"],"answer":state["answer"],
                     "data":db.get("rows",[]),"columns":db.get("columns",[]),"citations":doc.get("citations",[]),"report":state.get("report"),

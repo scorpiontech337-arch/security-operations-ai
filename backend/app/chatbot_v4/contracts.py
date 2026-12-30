@@ -1,5 +1,5 @@
 from typing import Literal, TypedDict
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Intent = Literal["GENERAL_CHAT", "TEXT_TO_SQL", "TEXT_TO_DOCUMENTS", "HYBRID_QUERY", "REPORT_GENERATION", "HELP", "CLARIFICATION", "OUT_OF_SCOPE"]
 Language = Literal["english", "urdu", "roman_urdu"]
@@ -15,6 +15,26 @@ class Understanding(BaseModel):
     report_format: Literal["csv","xlsx","pdf","table"] = "table"
     clarification: str = Field(default="",max_length=1000)
     entities: list[str] = Field(default_factory=list,max_length=24)
+
+    @field_validator("db_question", "doc_question", "clarification", mode="before")
+    @classmethod
+    def empty_optional_text(cls, value):
+        return "" if value is None else value
+
+    @field_validator("report_format", mode="before")
+    @classmethod
+    def default_format(cls, value):
+        return "table" if value in (None, "") else value
+
+    @field_validator("entities", mode="before")
+    @classmethod
+    def default_entities(cls, value):
+        return [] if value is None else value
+
+    @field_validator("followup", mode="before")
+    @classmethod
+    def default_followup(cls, value):
+        return False if value is None else value
 
 class Memory(TypedDict,total=False):
     active: dict

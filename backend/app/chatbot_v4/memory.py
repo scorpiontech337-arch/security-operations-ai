@@ -42,6 +42,11 @@ def advance(old: Memory, question: str, understood: dict, status: str) -> Memory
     if intent in {"TEXT_TO_SQL","TEXT_TO_DOCUMENTS","HYBRID_QUERY","REPORT_GENERATION"}:
         if status=="ok":
             active={k:understood[k] for k in ("intent","resolved_question","db_question","doc_question","report_format","entities") if k in understood}
+            if intent=="REPORT_GENERATION":
+                active["resolved_question"]=active.get("db_question","")
+            # Minimize optional text and remove empty/stale source fields.
+            active={k:v for k,v in active.items() if v not in ("",None,[])}
+
         else:
             active={}
             pending=question[:2000]
