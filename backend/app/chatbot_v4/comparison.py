@@ -1,66 +1,73 @@
-"""Conservative deterministic cross-source count/threshold comparison.
+"""Generic, conservative numeric threshold evidence check.
 
-Only single, company-wide scalar counts and explicitly scoped minimum/
-maximum policy sentences are supported. The source sentence must come from
-an ACL-filtered, cited retrieved passage, not a generated answer. Unsupported,
-conflicting, or differently scoped evidence stays partial.
+The metric name is taken from the verified database column, never from
+a business-entity allowlist or a database question template. Exact matching
+is intentionally conservative; unsupported evidence remains partial.
 """
 import re
 from decimal import Decimal,InvalidOperation
-from .nlu import _ACTIVE_COUNT
 
-_ENTITY=r"(?:active (?:guards?|employees?)|(?:guards?|employees?|sites?|shifts?))"
-_SCOPE=r"(?:across the company|company-wide|companywide|throughout the company|for the entire company|in total)"
-_THRESHOLD=re.compile(rf"\b(?:the )?(minimum|maximum) (?:[a-z]+ ){{0,3}}(?:target|requirement|limit|threshold)(?: is| of|:)?\s+(\d[\d,]*)\s+({_ENTITY})\s+({_SCOPE})\s*(?:[.;]|$)",re.I)
-_QUERY=re.compile(rf"^(?:how many|count(?: the)?|return(?: the)?)\s+({_ENTITY})(?:\s+(?:count|are there|in total|across the company|company-wide))?[?. ]*$",re.I)
-_ACTIVE=re.compile(r"^How many guards have an active account and active employment status\?[ ]*$",re.I)
-_COMPARISON=re.compile(r"\b(?:compare|against|versus|meet|compliant|compliance)\b",re.I)
+# A document evidence grammar, not a user-question dispatch pattern.
+_THRESHOLD=re.compile(
+    r"\b(?:the )?(minimum|maximum) (?:[a-z]+ ){0,8}(?:target|requirement|limit|threshold)"
+    r"(?: is| of|:)?\s+(\d[\d,]*(?:\.\d+)?)\s+([^.;\n]+)[.;]",re.I
+)
+_CONDITIONAL=re.compile(r"\b(?:unless|except|if|temporary|temporarily|effective|until|subject to)\b",re.I)
 
-def _entity(text):
-    return text.lower().strip().rstrip("s")
+def _normalize(text):
+    return " ".join(re.findall(r"[a-z0-9]+",str(text).casefold()))
+
+def _metric(label):
+    # Standard aggregate alias words, independent of database/schema.
+    words=_normalize(label).split()
+    while words and words[0] in {"count","total","number","distinct","of"}:words.pop(0)
+    while words and words[-1] in {"count","total"}:words.pop()
+    return " ".join(words)
 
 def compare(state):
-    u=state.get("understanding",{})
-    db=state.get("db",{});doc=state.get("doc",{})
+    db=state.get("db") or {}
+    doc=state.get("doc") or {}
+    u=state.get("understanding") or {}
     if state.get("role")!="admin" or db.get("status")!="ok" or doc.get("status")!="ok":
         return None
-    if not db.get("verification",{}).get("verified") or not _COMPARISON.search(state.get("question","")):
-        return None
-    q=u.get("db_question","")
-    match=_QUERY.fullmatch(q)
-    target="active guard" if _ACTIVE.fullmatch(q) or q==_ACTIVE_COUNT else _entity(match.group(1)) if match else None
-    if target is None:
-        return None
-    rows=db.get("rows",[]);columns=db.get("columns",[])
+    if not db.get("verification",{}).get("verified"):return None
+    rows,columns=db.get("rows",[]),db.get("columns",[])
     if len(rows)!=1 or len(columns)!=1:return None
-    col=columns[0]
-    if not re.search(r"(?:count|total|guards?|employees?|sites?|shifts?)",col,re.I):return None
-    value=rows[0].get(col)
+    column=columns[0]
+    subject=_metric(column)
+    # Exact aggregate label + scope must be supported by both source queries;
+    # no inferred entity synonyms or implicit company-wide comparison.
+    dbq=_normalize(u.get("db_question",""))
+    docq=_normalize(u.get("doc_question",""))
+    if not subject or not re.search(r"\b"+re.escape(subject)+r"\b",dbq) or not re.search(r"\b"+re.escape(subject)+r"\b",docq):
+        return None
+    value=rows[0].get(column)
     if isinstance(value,bool) or value is None:return None
     try:actual=Decimal(str(value))
     except InvalidOperation:return None
-    if not actual.is_finite() or actual<0 or actual!=actual.to_integral_value():return None
-    thresholds=[]
-    # Only exact statements in cited retrieved passages qualify; any
-    # contradictory or qualified policy text is treated as unresolved.
-    for ch in doc.get("evidence",[]):
-        text=ch.get("text","")
+    if not actual.is_finite() or actual<0:return None
+    matches=[]
+    for chunk in doc.get("evidence",[]):
+        text=chunk.get("text","")
+        if _CONDITIONAL.search(text):return None
         for m in _THRESHOLD.finditer(text):
-            direction,num,entity,_=m.groups()
-            if _entity(entity)!=target:continue
-            # Do not treat exceptions/conditions or ambiguous effective dates
-            # as unconditional thresholds.
-            if re.search(r"\b(?:unless|except|if|temporary|temporarily|effective|until|per site|per shift)\b",text,re.I):return None
-            thresholds.append((direction.lower(),int(num.replace(",","")),ch["index"]))
-    unique={(a,b) for a,b,_ in thresholds}
+            direction,num,description=m.groups()
+            desc=_normalize(description)
+            # Description must include the exact verified metric and any
+            # scoped qualifiers verbatim in BOTH independently routed queries.
+            if desc==subject: scope=""
+            elif desc.startswith(subject+" "):scope=desc[len(subject):].strip()
+            else:continue
+            if not scope or dbq!=f"count {subject} {scope}" or not re.search(r"\b"+re.escape(scope)+r"\b",docq):
+                continue
+            matches.append((direction.lower(),Decimal(num.replace(",","")),chunk["index"],scope))
+    unique={(a,b,d) for a,b,_,d in matches}
     if len(unique)!=1:return None
-    direction,threshold=next(iter(unique))
-    # Respect the user's requested type of bound, when specified.
-    question=state.get("question","").lower()
-    if ("minimum" in question and direction!="minimum") or ("maximum" in question and direction!="maximum"):return None
-    indices=sorted({i for a,b,i in thresholds if (a,b)==(direction,threshold)})
-    actual=int(actual)
+    direction,threshold,scope=next(iter(unique))
+    indices=sorted({i for a,b,i,d in matches if (a,b,d)==(direction,threshold,scope)})
     met=actual>=threshold if direction=="minimum" else actual<=threshold
-    return {"kind":"scalar_policy_threshold","actual":actual,"threshold":threshold,"direction":direction,
-            "entity":target,"met":met,"gap":max(0,threshold-actual if direction=="minimum" else actual-threshold),
+    gap=max(Decimal(0),threshold-actual if direction=="minimum" else actual-threshold)
+    def number(x):return int(x) if x==x.to_integral_value() else float(x)
+    return {"kind":"scalar_policy_threshold","actual":number(actual),"threshold":number(threshold),
+            "direction":direction,"entity":subject,"scope":scope,"met":met,"gap":number(gap),
             "citation_indices":indices}

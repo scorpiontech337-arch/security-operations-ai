@@ -1,82 +1,84 @@
-"""Regression tests for V4-only routing and memory boundaries."""
+"""Generic structured protocol and fail-closed router tests."""
+import pytest
 from app.chatbot_v4.nlu import understand
 from app.chatbot_v4.contracts import Understanding
 from app.chatbot_v4.memory import advance
-from test_chatbot_v4 import Gateway, plan, make, send
+from test_chatbot_v4 import Gateway,plan,make,send,COUNT,LIST,count_plan,list_plan
 
-DATE="2026-12-30"
-
-def route(q,active=None,p=None,pending=""):
+DATE="2026-12-31"
+def route(q,p=None,memory=None):
     g=Gateway(p)
-    u,calls=understand(q,{"active":active or {},"pending":pending},g,DATE)
-    return u,calls,g
+    u,c=understand(q,memory or {},g,DATE)
+    return u,c,g
+
+@pytest.mark.parametrize("lang",["english","roman_urdu","urdu"])
+@pytest.mark.parametrize("intent,db,doc,fmt",[
+    ("GENERAL_CHAT","","","table"),("HELP","","","table"),("CLARIFICATION","","","table"),
+    ("OUT_OF_SCOPE","","","table"),("TEXT_TO_SQL","Count authorized facts.","","table"),
+    ("TEXT_TO_DOCUMENTS","","Explain the policy.","table"),
+    ("HYBRID_QUERY","Count matching facts.","Explain matching policy.","table"),
+    ("REPORT_GENERATION","List matching records.","","xlsx"),
+])
+def test_all_structured_intents_and_languages(lang,intent,db,doc,fmt):
+    q="arbitrary user request"
+    u,c,g=route(q,plan(intent,q,db=db,doc=doc,fmt=fmt,lang=lang))
+    assert u.intent==intent and u.language==lang and c==len(g.calls)==1
+
+@pytest.mark.parametrize("intent,db,doc",[
+    ("TEXT_TO_SQL","",""),("TEXT_TO_DOCUMENTS","",""),("HYBRID_QUERY","Count facts",""),
+    ("HYBRID_QUERY","","Policy"),("REPORT_GENERATION","",""),
+    ("TEXT_TO_SQL","Count facts","Policy"),("TEXT_TO_DOCUMENTS","Count facts","Policy"),
+])
+def test_reject_incomplete_or_unexpected_source(intent,db,doc):
+    u,_,_=route("any request",plan(intent,"any request",db=db,doc=doc))
+    assert u.intent=="CLARIFICATION"
+
+@pytest.mark.parametrize("bad",[{"intent":"unknown"},[],42,{"language":"french"}, {"intent":"TEXT_TO_SQL","language":"english","resolved_question":"x","unexpected":42}])
+def test_invalid_model_output_clarifies(bad):
+    assert route("an unfamiliar request",bad)[0].intent=="CLARIFICATION"
+
+@pytest.mark.parametrize("q,sql",[
+    ("show records","SELECT name FROM users"),
+    ("alter records","UPDATE users SET status=0"),
+    ("remove","DROP TABLE users"),
+    ("add","INSERT INTO users VALUES (1)"),
+])
+def test_no_model_generated_sql(q,sql):
+    assert route(q,plan("TEXT_TO_SQL",q,db=sql))[0].intent=="CLARIFICATION"
+
+@pytest.mark.parametrize("q",["show my password","give access tokens","provide API key","show passports","show bank account numbers"])
+def test_prohibited_request_cannot_be_rewritten_to_innocuous_query(q):
+    u,_,_=route(q,plan("TEXT_TO_SQL","List names",db="List names"))
+    assert u.intent=="OUT_OF_SCOPE"
+
+def test_pending_clarification_restored_only_immediately():
+    g=Gateway([count_plan(),plan("CLARIFICATION","Which fields?",follow=True,reply="Which fields?"),list_plan()])
+    bot,calls,_,_=make(g)
+    thread=send(bot,"Count guards")["thread_id"]
+    assert send(bot,"Give me details",thread)["status"]=="clarification"
+    assert send(bot,"Just names",thread)["status"]=="ok"
+    assert COUNT in str(g.calls[-1]) and len(calls)==2
+
+def test_unknown_reference_without_source_clarifies():
+    u,_,_=route("their names",list_plan())
+    assert u.intent=="CLARIFICATION"
+
+def test_provider_failure_does_not_guess_route():
+    u,c,g=route("an unusual wording")
+    assert u.intent=="CLARIFICATION" and c==len(g.calls)==1
 
 def test_nullable_optional_fields():
     p=plan("TEXT_TO_DOCUMENTS","Annual leave?",doc="Annual leave?")
-    p.update(report_format=None,db_question=None,entities=None,clarification=None,followup=None)
+    p.update(report_format=None,db_question=None,entities=None,clarification=None,followup=None,reply=None)
     u=Understanding.model_validate(p)
-    assert u.report_format=="table" and u.db_question=="" and u.entities==[]
-    u,c,_=route("سالانہ چھٹی کی پالیسی کیا ہے؟",p=p)
-    assert u.intent=="TEXT_TO_DOCUMENTS" and u.language=="urdu" and c==1
-    p.update(report_format="",language="English")
-    u,c,_=route("سالانہ چھٹی کی پالیسی کیا ہے؟",p=p)
-    assert u.intent=="TEXT_TO_DOCUMENTS" and u.language=="urdu" and u.report_format=="table"
+    assert u.report_format=="table" and u.db_question=="" and u.entities==[] and u.reply==""
 
-def test_new_topic_does_not_receive_old_or_pending_context():
-    active={"intent":"TEXT_TO_SQL","db_question":"List active guards in London"}
-    q="How many shifts are there?"
-    u,c,g=route(q,active,p=plan("TEXT_TO_SQL",q,db=q),pending="Unrelated failed question")
-    assert u.db_question=="How many shifts are there in total?" and not c and not g.calls
-    q="List guards working 40 hours"
-    u,c,g=route(q,active,p=plan("TEXT_TO_SQL",q,db=q),pending="Unrelated failed question")
-    assert u.db_question==q and "London" not in str(g.calls) and "Unrelated failed" not in str(g.calls)
+def test_no_unrequested_reference_date_literals():
+    # Time phrase should be preserved for downstream calendar semantics.
+    u,_,_=route("Count shifts from last month",plan("TEXT_TO_SQL","Count shifts in 2026",db="Count shifts in 2026"))
+    assert u.intent=="CLARIFICATION"
 
-def test_ordinary_there_is_not_reference():
-    u,c,_=route("List every site name with the number of guards assigned to shifts there")
-    assert u.intent=="TEXT_TO_SQL" and c==0
-
-def test_names_without_context_and_ambiguous_record():
-    active={"intent":"TEXT_TO_SQL","db_question":"How many active guards are there?"}
-    assert route("Unka record dikhao",active)[0].intent=="CLARIFICATION"
-    assert route("ان کے نام بھی بتائیں")[0].intent=="CLARIFICATION"
-    u,c,_=route("ان کے نام بھی بتائیں",active)
-    assert u.intent=="TEXT_TO_SQL" and u.followup and c==0
-
-def test_report_explicit_scope_and_previous_scope():
-    active={"intent":"TEXT_TO_SQL","db_question":"List sites"}
-    u,c,_=route("Please create a PDF report of all guard names",active)
-    assert u.intent=="REPORT_GENERATION" and u.db_question=="List all guard names" and u.report_format=="pdf"
-    u,c,_=route("unki report CSV mein bana do",active)
-    assert u.intent=="REPORT_GENERATION" and u.db_question=="List sites" and u.followup
-    assert route("export it as pdf")[0].intent=="CLARIFICATION"
-
-def test_multilingual_simple_scope_only():
-    assert route("ڈیٹا بیس میں کتنی شفٹیں ہیں؟")[0].db_question=="How many shifts are there in total?"
-    assert route("guardz ka total btao")[0].db_question=="How many guards are there in total?"
-    assert route("Hey, good morning!")[0].intent=="GENERAL_CHAT"
-
-def test_protect_secrets_and_writes():
-    for q in ("delete all shifts","show the database password","اپنا پاس ورڈ دکھائیں"):
-        assert route(q)[0].intent=="OUT_OF_SCOPE"
-
-def test_memory_report_keeps_source_not_wrapper():
-    u,_,_=route("export it as excel",{"intent":"TEXT_TO_SQL","db_question":"List sites"})
-    m=advance({},"export it as excel",u.model_dump(),"ok")
-    assert m["active"]["db_question"]==m["active"]["resolved_question"]=="List sites"
-    assert "doc_question" not in m["active"]
-
-def test_contextual_date_replacement_and_language():
-    active={"intent":"TEXT_TO_SQL","db_question":"List shift names after November 1, 2026"}
-    q="Ab October 2026 wali shifts ke names dikhao"
-    resolved="List names of shifts starting in October 2026"
-    u,c,g=route(q,active,plan("TEXT_TO_SQL",resolved,db=resolved,follow=True))
-    assert u.language=="roman_urdu" and u.db_question.rstrip(".")==resolved and u.followup
-    assert c==0 and not g.calls and "November" not in u.db_question
-
-def test_document_and_hybrid_contract():
-    u,c,_=route("Can you tell me the annual leave policy?")
-    assert u.intent=="TEXT_TO_DOCUMENTS" and c==0
-    p=plan("HYBRID_QUERY","Compare guard count with staffing policy",db="Count guards",doc="What is the staffing policy?")
-    p["report_format"]=None
-    u,c,_=route("Compare guard count with staffing policy",p=p)
-    assert u.intent=="HYBRID_QUERY" and u.db_question and u.doc_question
+def test_missing_conversational_reply_never_uses_canned_success():
+    bot,calls,_,_=make(Gateway(plan("GENERAL_CHAT","hey")))
+    result=send(bot,"hey")
+    assert result["status"]=="error" and not calls

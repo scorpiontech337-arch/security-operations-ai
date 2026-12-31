@@ -14,9 +14,10 @@ class Understanding(BaseModel):
     doc_question: str = Field(default="",max_length=6000)
     report_format: Literal["csv","xlsx","pdf","table"] = "table"
     clarification: str = Field(default="",max_length=1000)
+    reply: str = Field(default="",max_length=2000)
     entities: list[str] = Field(default_factory=list,max_length=24)
 
-    @field_validator("db_question", "doc_question", "clarification", mode="before")
+    @field_validator("db_question", "doc_question", "clarification", "reply", mode="before")
     @classmethod
     def empty_optional_text(cls, value):
         return "" if value is None else value

@@ -36,24 +36,9 @@ def test_bounded_exhaustion():
     with pytest.raises(_TransientError):g.chat(task="rag")
     assert f.calls==3
 
-def test_scope_and_month_refinement():
-    g=Gateway()
-    u,c=understand("What about all vendors combined? Count distinct employees.",{},g,"2026-12-30")
-    assert u.intent=="TEXT_TO_SQL" and "all vendors combined" in u.db_question and "not grouped" in u.db_question and c==0
-    u,c=understand("Ab March 2025 wali shifts ke names dikhao",{"active":{"db_question":"List names of shifts before February 2026"}},g,"2026-12-30")
-    assert u.db_question=="List names of shifts starting in March 2025." and c==0
-    u,c=understand("Sirf unassigned walay",{"active":{"db_question":u.db_question}},g,"2026-12-30")
-    assert "March 2025" in u.db_question and "no shift assignment record" in u.db_question and c==0
-
-def test_explicit_named_projection():
-    u,c=understand("List each site name and count distinct guards assigned to its shifts including zero",{},Gateway(),"2026-12-30")
-    assert u.intent=="TEXT_TO_SQL" and "site_name, assigned_guard_count" in u.db_question
-    u,c=understand("List each site name, count distinct guards assigned to shifts and total attendance hours",{},Gateway(),"2026-12-30")
-    assert "Return these columns" not in u.db_question
-
 def state(text="The minimum staffing target is 7 active guards across the company."):
     return {"role":"admin","question":"Compare active guards with the minimum policy",
-      "understanding":{"intent":"HYBRID_QUERY","language":"english","db_question":"How many guards have an active account and active employment status?"},
+      "understanding":{"intent":"HYBRID_QUERY","language":"english","db_question":"Count active guards across the company","doc_question":"What is the active guards threshold across the company?"},
       "db":{"status":"ok","columns":["active_guards"],"rows":[{"active_guards":4}],"verification":{"verified":True}},
       "doc":{"status":"ok","answer":"The policy sets a target. [1]","evidence":[{"index":1,"text":text}]}}
 
