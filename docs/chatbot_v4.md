@@ -29,7 +29,8 @@ transaction locking rejects simultaneous turns for the same owner thread.
    intents, independent or contextual source questions, requested report
    format, and (only for non-data requests) an optional conversational reply.
 2. Trusted code verifies the typed response, source requirements, reference
-   availability and numeric preservation. Invalid output or model failure
+   availability and numeric preservation. Single-source intents use the one
+   canonical resolved question, not a second paraphrase. Invalid output or model failure
    fails closed to clarification; there is no question-specific fallback.
 3. The unchanged V3 engine receives the model-rewritten natural-language
    database request and authenticated authorization parameters. It generates,

@@ -82,3 +82,9 @@ def test_missing_conversational_reply_never_uses_canned_success():
     bot,calls,_,_=make(Gateway(plan("GENERAL_CHAT","hey")))
     result=send(bot,"hey")
     assert result["status"]=="error" and not calls
+
+def test_one_canonical_question_prevents_redundant_paraphrase():
+    canonical="Count people who have left the company."
+    alternative="Count employees whose employment status is terminated or resigned."
+    u,_,_=route("How many have left the company?",plan("TEXT_TO_SQL",canonical,db=alternative))
+    assert u.db_question==canonical and u.resolved_question==canonical

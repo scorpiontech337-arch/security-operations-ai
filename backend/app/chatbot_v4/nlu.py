@@ -31,7 +31,7 @@ intent (GENERAL_CHAT, TEXT_TO_SQL, TEXT_TO_DOCUMENTS, HYBRID_QUERY, REPORT_GENER
 language (english, urdu, roman_urdu);
 resolved_question (natural standalone English for downstream data requests, current message for non-data intents);
 followup (boolean);
-db_question, doc_question (standalone natural-language English requests, no SQL);
+db_question, doc_question (standalone natural-language English requests, no SQL; for a single-source database or document intent, copy resolved_question verbatim into the corresponding field);
 report_format (csv, xlsx, pdf, table);
 clarification (brief in the current user's language);
 reply (brief in current user's language for GENERAL_CHAT, HELP, CLARIFICATION or OUT_OF_SCOPE, otherwise empty);
@@ -132,12 +132,18 @@ def understand(question, memory, gateway, reference_date):
         source=q+(" "+json.dumps(context,ensure_ascii=False)+" "+pending if result.followup else "")
         if not _numbers_valid(result,source):
             return _clarify(q,lang),1
-        if any(_SQL.search(v) for v in (result.db_question,result.doc_question)):
+        if any(_SQL.search(v) for v in (result.resolved_question,result.db_question,result.doc_question)):
             return _clarify(q,lang),1
         # The model must not replace a forbidden request with an innocuous
         # one. User wording and resolved data wording are both checked.
-        if result.db_question and any(_RESTRICTED.search(v) for v in (q,result.db_question)):
+        if result.db_question and any(_RESTRICTED.search(v) for v in (q,result.resolved_question,result.db_question)):
             return Understanding(intent="OUT_OF_SCOPE",language=lang,resolved_question=q),1
+        # For a single-source request there is only one canonical semantic
+        # question, never a second LLM paraphrase that can introduce extra
+        # status, predicate or scope interpretations. The report/hybrid
+        # routes need their independent source questions.
+        if result.intent=="TEXT_TO_SQL":result.db_question=result.resolved_question
+        elif result.intent=="TEXT_TO_DOCUMENTS":result.doc_question=result.resolved_question
         result.reply=""
         result.clarification=""
     else:
