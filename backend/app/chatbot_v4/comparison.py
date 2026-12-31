@@ -7,6 +7,7 @@ conflicting, or differently scoped evidence stays partial.
 """
 import re
 from decimal import Decimal,InvalidOperation
+from .nlu import _ACTIVE_COUNT
 
 _ENTITY=r"(?:active (?:guards?|employees?)|(?:guards?|employees?|sites?|shifts?))"
 _SCOPE=r"(?:across the company|company-wide|companywide|throughout the company|for the entire company|in total)"
@@ -27,7 +28,7 @@ def compare(state):
         return None
     q=u.get("db_question","")
     match=_QUERY.fullmatch(q)
-    target="active guard" if _ACTIVE.fullmatch(q) else _entity(match.group(1)) if match else None
+    target="active guard" if _ACTIVE.fullmatch(q) or q==_ACTIVE_COUNT else _entity(match.group(1)) if match else None
     if target is None:
         return None
     rows=db.get("rows",[]);columns=db.get("columns",[])

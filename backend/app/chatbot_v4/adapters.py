@@ -5,17 +5,29 @@ from app.llm.gateway import _TransientError
 log=logging.getLogger(__name__)
 from app.database.models import Role
 from app.text_to_sql.engine import TextToSQLEngine
+from app.text_to_sql.semantic_guard import output_contract
 from app.rag import service as rag
 from app.rag.grounding import evidence_check
 from app.core.config import get_settings
 
 def _failure_kind(error):
-    # Only safe category names leave the adapter; never raw provider/SQL errors.
-    text=str(getattr(error,"error",None) or getattr(error,"message",None) or "")
-    if isinstance(error,_TransientError) or "transient error" in text.lower() or "transport error" in text.lower():
+    """Expose bounded diagnostics, never raw SQL/provider error text."""
+    status=getattr(error,"status",None)
+    message=str(getattr(error,"error",None) or getattr(error,"message",None) or "").lower()
+    if status=="denied":
+        if "columns or tables" in message:return "security_validation"
+        if "credential" in message or "sensitive" in message:return "sensitive_data"
+        if "identity" in message or "own rows" in message or "linked to a business user" in message:return "row_scope"
+        return "permission_denied"
+    if status=="clarification":return "clarification_required"
+    if isinstance(error,_TransientError) or "transient error" in message or "transport error" in message:
         return "provider_transient"
-    if "llm generation failed" in text.lower():return "provider_or_generation"
-    if "could not produce a valid query" in text.lower():return "query_validation"
+    if "llm generation failed" in message:return "provider_or_generation"
+    if "execution error" in message:
+        if any(x in message for x in ("connection", "operationalerror", "timeout", "server has gone away")):return "database_connection"
+        return "execution"
+    if "could not produce a valid query" in message:return "query_validation"
+    if status=="ok":return "result_verification"
     return "execution"
 
 def database(state,engine_factory=TextToSQLEngine):
@@ -23,7 +35,18 @@ def database(state,engine_factory=TextToSQLEngine):
         outcome=engine_factory().ask(state["understanding"]["db_question"],role=Role(state["role"]),business_user_id=state.get("business_user_id"))
         assurance=outcome.verification or {}
         if outcome.status!="ok" or not assurance.get("verified"):
-            return {"status":outcome.status if outcome.status!="ok" else "unverified","rows":[],"columns":[],"usage":outcome.usage,"failure_kind":_failure_kind(outcome)}
+            kind=_failure_kind(outcome)
+            log.info("V4 database outcome status=%s kind=%s attempts=%s",outcome.status,kind,getattr(outcome,"attempts",0))
+            return {"status":outcome.status if outcome.status!="ok" else "unverified","rows":[],"columns":[],"usage":outcome.usage,"failure_kind":kind}
+        # A V4 projection contract must hold independently of whether V3's
+        # optional semantic compiler feature flag is enabled. Never expose
+        # extra fields if a scoped list is requested.
+        expected=output_contract(state["understanding"]["db_question"])
+        if expected and [c.casefold() for c in outcome.columns]!=[c.casefold() for c in expected]:
+            log.info("V4 database output projection mismatch")
+            return {"status":"unverified","rows":[],"columns":[],"usage":outcome.usage,"failure_kind":"projection_mismatch"}
+        if expected and any(set(row)!=set(outcome.columns) for row in outcome.rows):
+            return {"status":"unverified","rows":[],"columns":[],"usage":outcome.usage,"failure_kind":"projection_mismatch"}
         return {"status":"ok","rows":json.loads(json.dumps(outcome.rows,default=str,ensure_ascii=False)),"columns":outcome.columns,"verification":assurance,
                 "usage":outcome.usage,"sql_hash":outcome.sql_hash,"model":outcome.model}
     except Exception as exc:

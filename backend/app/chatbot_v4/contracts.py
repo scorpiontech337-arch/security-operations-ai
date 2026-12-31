@@ -39,6 +39,7 @@ class Understanding(BaseModel):
 class Memory(TypedDict,total=False):
     active: dict
     pending: str
+    pending_scope: dict
     recent: list[dict]
     turn_count: int
 

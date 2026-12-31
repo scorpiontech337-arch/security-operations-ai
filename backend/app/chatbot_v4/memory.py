@@ -39,6 +39,7 @@ def advance(old: Memory, question: str, understood: dict, status: str) -> Memory
     intent=understood["intent"]
     active=old.get("active",{})
     pending=""
+    pending_scope={}
     if intent in {"TEXT_TO_SQL","TEXT_TO_DOCUMENTS","HYBRID_QUERY","REPORT_GENERATION"}:
         if status=="ok":
             active={k:understood[k] for k in ("intent","resolved_question","db_question","doc_question","report_format","entities") if k in understood}
@@ -51,9 +52,13 @@ def advance(old: Memory, question: str, understood: dict, status: str) -> Memory
             active={}
             pending=question[:2000]
     elif intent=="CLARIFICATION":
+        # Preserve verified source context only for an explicit ambiguous
+        # follow-up, not for a failed query or an unrelated clarification.
+        if understood.get("followup"):
+            pending_scope=active or old.get("pending_scope",{})
         active={}
         pending=question[:2000]
     elif intent=="OUT_OF_SCOPE":
         active={}
-    recent=(old.get("recent",[])+[{"intent":intent,"status":status}])[-8:]
-    return {"active":active,"pending":pending,"recent":recent,"turn_count":old.get("turn_count",0)+1}
+    recent=(old.get("recent",[])+[{"intent":intent,"status":status,"language":understood.get("language","english"),"followup":bool(understood.get("followup"))}])[-8:]
+    return {"active":active,"pending":pending,"pending_scope":pending_scope,"recent":recent,"turn_count":old.get("turn_count",0)+1}

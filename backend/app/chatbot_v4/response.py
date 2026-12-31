@@ -1,6 +1,6 @@
 """Global response controller; database results never go to a response LLM."""
 import re
-from .nlu import _GREETING
+from .nlu import _GREETING, _ACTIVE_COUNT, _LEGACY_ACTIVE_COUNT
 from .comparison import compare
 
 _TEXT={
@@ -8,6 +8,42 @@ _TEXT={
  "roman_urdu":{"greet":"Assalam-o-Alaikum! Security operations mein kya madad chahiye?","help":"Database records, company documents, combined evidence ya reports ke bare mein pooch sakte hain.","clarify":"Zara clarify karein: kaun se records, document ya time period chahiye?","out":"Yeh request read-only security assistant ke scope mein nahi hai.","db":"Database ka result","empty":"Koi matching record nahi mila.","more":"Complete data table dekhein.","unavailable":"Verified result hasil nahi ho saka.","doc":"Document evidence","partial":"Yeh alag evidence sources hain; inka combined conclusion verify nahi hua.","report":"Report generate ho gayi.","report_error":"Requested report format generate nahi ho saka."},
  "urdu":{"greet":"السلام علیکم! سیکیورٹی آپریشنز میں کیسے مدد کروں؟","help":"مجاز ڈیٹا بیس ریکارڈ، کمپنی کی دستاویزات یا رپورٹس کے بارے میں پوچھیں۔","clarify":"براہ کرم واضح کریں کہ کون سے ریکارڈ، دستاویز یا مدت مطلوب ہے۔","out":"یہ درخواست صرف پڑھنے والے سیکیورٹی اسسٹنٹ کے دائرہ کار سے باہر ہے۔","db":"ڈیٹا بیس کا نتیجہ","empty":"کوئی متعلقہ ریکارڈ نہیں ملا۔","more":"مکمل جدول دیکھیں۔","unavailable":"تصدیق شدہ نتیجہ حاصل نہیں ہو سکا۔","doc":"دستاویزی شواہد","partial":"یہ الگ شواہد ہیں؛ مشترکہ نتیجے کی تصدیق نہیں ہوئی۔","report":"رپورٹ بن گئی۔","report_error":"مطلوبہ فارمیٹ میں رپورٹ نہیں بن سکی۔"}
 }
+
+# Count phrasing is restricted to known count aliases; unknown metrics keep
+# their actual labels and values. No response model sees database rows.
+_COUNT_TEXT={
+ "english":{"active_guards":"There are {n} active guards.","total_guards":"There are {n} guards in total.","deployed_guards":"There are {n} deployed guards."},
+ "roman_urdu":{"active_guards":"Hamare paas currently {n} active guards hain.","total_guards":"Total {n} guards hain.","deployed_guards":"Currently {n} deployed guards hain."},
+ "urdu":{"active_guards":"اس وقت {n} فعال گارڈ ہیں۔","total_guards":"کل {n} گارڈ ہیں۔","deployed_guards":"اس وقت {n} تعینات گارڈ ہیں۔"},
+}
+_FAILURE_TEXT={
+ "english":{"permission":"I cannot show those records because access was denied. Specify the authorized fields you need.","provider":"The AI service is temporarily unavailable. Please try again.","clarify":"Please specify the records or fields you need.","connection":"The database connection is unavailable. Please try again."},
+ "roman_urdu":{"permission":"Access deny hua hai. Sirf authorized fields specify karein jo aapko chahiye.","provider":"AI service abhi available nahi hai. Dobara try karein.","clarify":"Kaun se records ya fields chahiye, specify karein.","connection":"Database connection abhi available nahi hai. Dobara try karein."},
+ "urdu":{"permission":"رسائی کی اجازت نہیں ملی۔ مطلوبہ مجاز فیلڈز واضح کریں۔","provider":"اے آئی سروس فی الحال دستیاب نہیں۔ دوبارہ کوشش کریں۔","clarify":"مطلوبہ ریکارڈ یا فیلڈز واضح کریں۔","connection":"ڈیٹا بیس کنکشن دستیاب نہیں۔ دوبارہ کوشش کریں۔"},
+}
+
+def _db_answer(db,language,question):
+    t=_TEXT[language]
+    if db.get("status")!="ok":
+        kind=db.get("failure_kind")
+        category=("permission" if db.get("status")=="denied" else
+                  "provider" if kind in {"provider_transient","provider_or_generation"} else
+                  "connection" if kind=="database_connection" else
+                  "clarify" if db.get("status")=="clarification" else None)
+        return _FAILURE_TEXT[language][category] if category else t["db"]+": "+t["unavailable"]
+    rows,cols=db["rows"],db["columns"]
+    if not rows:return t["db"]+": "+t["empty"]
+    if len(rows)==len(cols)==1:
+        alias=cols[0]
+        value=rows[0].get(alias)
+        template=_COUNT_TEXT[language].get(alias)
+        scope_ok=(alias=="active_guards" and question in {_ACTIVE_COUNT,_LEGACY_ACTIVE_COUNT}) or (alias=="total_guards" and question=="How many guards are there in total?") or (alias=="deployed_guards" and question=="How many deployed guards are there?")
+        if scope_ok and template and type(value) is int and value>=0:return template.format(n=value)
+    if cols==["user_id","name"] or cols==["name","user_id"]:
+        preview="\n".join(f"- {row.get('name')} (ID: {row.get('user_id')})" for row in rows[:10])
+        return t["db"]+":\n"+preview+("\n"+t["more"] if len(rows)>10 else "")
+    preview=" | ".join(", ".join(f"{c}={r.get(c)}" for c in cols) for r in rows[:3])
+    return t["db"]+": "+preview+("\n"+t["more"] if len(rows)>3 else "")
 
 def respond(state,gateway):
     u=state["understanding"];intent=u["intent"];t=_TEXT[u["language"]]
@@ -28,11 +64,7 @@ def respond(state,gateway):
         return {"answer":t["greet"],"status":"ok","usage":usage}
     sections=[]
     if intent in {"TEXT_TO_SQL","HYBRID_QUERY","REPORT_GENERATION"}:
-        if db.get("status")!="ok":sections.append(t["db"]+": "+t["unavailable"])
-        elif not db["rows"]:sections.append(t["db"]+": "+t["empty"])
-        else:
-            preview=" | ".join(", ".join(f"{c}={r.get(c)}" for c in db["columns"]) for r in db["rows"][:3])
-            sections.append(t["db"]+": "+preview+("\n"+t["more"] if len(db["rows"])>3 else ""))
+        sections.append(_db_answer(db,u["language"],u.get("db_question","")))
     if intent in {"TEXT_TO_DOCUMENTS","HYBRID_QUERY"}:
         sections.append(t["doc"]+": "+(doc["answer"] if doc.get("status")=="ok" else t["unavailable"]))
     comparison=None

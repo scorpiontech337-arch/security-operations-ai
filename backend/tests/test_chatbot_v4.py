@@ -11,13 +11,17 @@ from app.chatbot_v4.memory import owner_thread
 from app.chatbot_v4.nlu import understand
 from app.chatbot_v4.reports import create_report
 from app.text_to_sql.engine import QueryOutcome
+from app.text_to_sql.semantic_guard import output_contract
 
 class Engine:
     def __init__(self,calls,failed=False):
         self.calls=calls;self.failed=failed
     def ask(self,q,*,role,business_user_id=None):
         self.calls.append((q,role.value,business_user_id))
-        return QueryOutcome(status="error" if self.failed else "ok",question=q,rows=[{"active_guards":2,"private_value":"PRIVATE_FIXTURE_ROW"}],columns=["active_guards","private_value"],verification={"verified":not self.failed})
+        # Test adapter honors the same output contract as the real V3 path.
+        cols=output_contract(q) or ["active_guards","private_value"]
+        row={c:("PRIVATE_FIXTURE_ROW" if c in {"private_value","name"} else 2) for c in cols}
+        return QueryOutcome(status="error" if self.failed else "ok",question=q,rows=[row],columns=cols,verification={"verified":not self.failed})
 
 class Gateway:
     def __init__(self,plan=None,doc="Policy allows 14 days [1]."):

@@ -2,6 +2,7 @@
 Execution state is ephemeral; separate memory graph persists minimized context.
 """
 from datetime import date
+from time import monotonic
 from uuid import UUID,uuid4
 from langgraph.graph import StateGraph,START,END
 from app.llm.gateway import OpenRouterGateway
@@ -32,14 +33,25 @@ class Chatbot:
         self.graph=self._compile()
 
     def nlu(self,s):
+        start=monotonic()
         u,calls=understand(s["question"],s.get("memory",{}),self.gateway,self.clock().isoformat())
-        return {"understanding":u.model_dump(),"usage":{"nlu_calls":calls}}
+        return {"understanding":u.model_dump(),"usage":{"nlu_calls":calls,"nlu_ms":round((monotonic()-start)*1000,2)}}
 
     def db(self,s):
-        return {"db":database(s,self.engine_factory)}
+        start=monotonic()
+        result=database(s,self.engine_factory)
+        return {"db":dict(result,elapsed_ms=round((monotonic()-start)*1000,2))}
 
     def doc(self,s):
-        return {"doc":documents(s,self.gateway,self.retriever,self.settings_factory)}
+        start=monotonic()
+        result=documents(s,self.gateway,self.retriever,self.settings_factory)
+        return {"doc":dict(result,elapsed_ms=round((monotonic()-start)*1000,2))}
+
+    def response(self,s):
+        start=monotonic()
+        result=respond(s,self.gateway)
+        result["usage"]["response_ms"]=round((monotonic()-start)*1000,2)
+        return result
 
     def _compile(self):
         db=one_node("execute_v3",self.db);docs=one_node("retrieve_acl_evidence",self.doc)
@@ -49,9 +61,10 @@ class Chatbot:
         report=StateGraph(Turn)
         report.add_node("fresh_query",db)
         def render(s):
+            start=monotonic()
             try:result=create_report(s["db"],s["understanding"]["report_format"])
             except Exception:result={"status":"error"}
-            return {"report":result}
+            return {"report":dict(result,elapsed_ms=round((monotonic()-start)*1000,2))}
         report.add_node("render_file",render)
         report.add_edge(START,"fresh_query");report.add_edge("fresh_query","render_file");report.add_edge("render_file",END)
         g=StateGraph(Turn);g.add_node("language_understanding",self.nlu)
@@ -60,7 +73,7 @@ class Chatbot:
             routes[intent]=one_node("route_"+intent.lower(),lambda s:{})
         for key,node in routes.items():
             g.add_node(key,node);g.add_edge(key,"response")
-        g.add_node("response",lambda s:respond(s,self.gateway));g.add_edge(START,"language_understanding")
+        g.add_node("response",self.response);g.add_edge(START,"language_understanding")
         g.add_conditional_edges("language_understanding",lambda s:s["understanding"]["intent"],{k:k for k in routes})
         g.add_edge("response",END)
         return g.compile()
@@ -68,6 +81,7 @@ class Chatbot:
     def chat(self,*,user_id,role,business_user_id=None,thread_id=None,question):
         if not isinstance(question,str) or not question.strip() or len(question)>4000:
             raise ValueError("message must contain 1-4000 characters")
+        start=monotonic()
         tid=UUID(str(thread_id)) if thread_id else uuid4()
         key=owner_thread(user_id,role,business_user_id,tid)
         with thread_lock(key):
@@ -87,4 +101,5 @@ class Chatbot:
             return {"thread_id":str(tid),"intent":u["intent"],"language":u["language"],"resolved_question":u["resolved_question"],"status":state["status"],"answer":state["answer"],
                     "data":db.get("rows",[]),"columns":db.get("columns",[]),"citations":doc.get("citations",[]),"report":state.get("report"),
                     "verification":{"database":db.get("verification"),"document":doc.get("assurance"),"db_status":db.get("status"),"doc_status":doc.get("status"),"db_failure_kind":db.get("failure_kind"),"doc_failure_kind":doc.get("failure_kind"),"comparison":state.get("comparison")},
+                    "timing_ms":{"total":round((monotonic()-start)*1000,2),"nlu":state.get("usage",{}).get("nlu_ms",0),"database":db.get("elapsed_ms",0),"documents":doc.get("elapsed_ms",0),"report":(state.get("report") or {}).get("elapsed_ms",0),"response":state.get("usage",{}).get("response_ms",0)},
                     "usage":{"nlu_calls":state.get("usage",{}).get("nlu_calls",0),"sql":db.get("usage",{}),"document_calls":doc.get("usage",0),"response_calls":state.get("usage",{}).get("response_calls",0),"provider":provider_stats}}
