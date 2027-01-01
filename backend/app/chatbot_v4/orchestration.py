@@ -1,7 +1,7 @@
 """Bounded typed execution plan and local cross-source comparison."""
 from decimal import Decimal, InvalidOperation
 from typing import Literal
-from pydantic import BaseModel,ConfigDict,Field
+from pydantic import BaseModel,ConfigDict,Field,field_validator
 from app.rag.grounding import numbers
 from .advanced_rag import Evidence,_CONDITIONAL,review_rule
 from .verification import structured
@@ -18,6 +18,13 @@ def plan_execution(u,audit):
     return {"steps":steps,"mode":audit.get("mode","direct")}
 
 class ComparisonPlan(BaseModel):
+    @field_validator("threshold",mode="before")
+    @classmethod
+    def numeric_threshold(cls,v):
+        if isinstance(v,(int,float)) and not isinstance(v,bool):
+            return str(v)
+        return v
+
     model_config=ConfigDict(extra="forbid")
     status:Literal["supported","unsupported"]
     metric_column:str|None=None

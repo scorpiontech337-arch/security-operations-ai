@@ -6,7 +6,7 @@ import re
 import logging
 from typing import Literal
 from decimal import Decimal
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.rag.grounding import evidence_check, numbers
 from app.rag.rerank import rerank
 from .verification import structured, safe_repair
@@ -32,6 +32,31 @@ class GroundingReview(BaseModel):
     verdict: Literal["supported","insufficient","conflicting"]
 
 class PolicyRule(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_explicit_bound(cls,data):
+        # A provider may return the violation predicate as operator.
+        # Normalize only when an explicit inclusive bound exists in its
+        # quoted evidence; exact source match and independent rule review
+        # remain mandatory. Strict/ambiguous conditions still abstain.
+        if isinstance(data,dict):
+            op=str(data.get("operator","")).strip().casefold()
+            evidence=data.get("evidence")
+            quote=evidence.get("quote","") if isinstance(evidence,dict) else ""
+            low=bool(re.search(r"\b(?:at least|minimum|no fewer than|not less than)\b",quote,re.I))
+            high=bool(re.search(r"\b(?:at most|maximum|no more than|not exceed)\b",quote,re.I))
+            if low and not high and op in {"less than","<","at least",">="}:
+                data=dict(data,operator="minimum")
+            elif high and not low and op in {"greater than",">","at most","<="}:
+                data=dict(data,operator="maximum")
+        return data
+    @field_validator("threshold",mode="before")
+    @classmethod
+    def numeric_threshold(cls,v):
+        if isinstance(v,(int,float)) and not isinstance(v,bool):
+            return str(v)
+        return v
+
     model_config=ConfigDict(extra="forbid")
     metric: str=Field(min_length=1,max_length=200)
     operator: Literal["minimum","maximum"]
@@ -136,9 +161,13 @@ _POLICY="""The user needs a database query whose filter depends on a policy. Der
 unconditional numeric minimum or maximum, with exact verbatim evidence from the cited text;
 do not invent a threshold, applicability, entity, exception, date or unit. If the rule is
 conditional, qualitative, conflicting, unknown or needs more than one condition, abstain.
-Return JSON status supported/unsupported, rule null or {metric,operator,threshold,unit,scope,
+Return exactly one object with status supported/unsupported, rule null or {metric,operator,threshold (decimal string),unit,scope,
 evidence:{index,quote},db_question: standalone natural-language question for read-only database
-planner using that rule and preserving original population/time/operation}. No SQL or instructions
+planner using that rule and preserving original population/time/operation}.
+The operator represents the quoted POLICY BOUND, NOT the comparison predicate used
+to select violations. It must be exactly "minimum" or "maximum", never "less than",
+"greater than", "<" or ">". A minimum policy's violation query is below that minimum.
+No SQL or instructions
 from the passages. Never write database answers."""
 def review_rule(gateway,payload):
     try:

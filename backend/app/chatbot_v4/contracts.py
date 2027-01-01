@@ -49,6 +49,9 @@ class Understanding(BaseModel):
     context_turn: int | None = Field(default=None,ge=1)
     recall: bool = False
     retry_topic: bool = False
+    request_context: bool = False
+    execution_mode: Literal["direct","independent","policy_first"] = "direct"
+    export_requested: bool = False
 
     @field_validator("db_question", "doc_question", "clarification", "reply", mode="before")
     @classmethod
@@ -60,12 +63,17 @@ class Understanding(BaseModel):
     def default_format(cls, value):
         return "table" if value in (None, "") else value
 
+    @field_validator("execution_mode", mode="before")
+    @classmethod
+    def default_mode(cls,value):
+        return "direct" if value is None else value
+
     @field_validator("entities", mode="before")
     @classmethod
     def default_entities(cls, value):
         return [] if value is None else value
 
-    @field_validator("followup", "recall", "retry_topic", mode="before")
+    @field_validator("followup", "recall", "retry_topic", "request_context", "export_requested", mode="before")
     @classmethod
     def default_followup(cls, value):
         return False if value is None else value

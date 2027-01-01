@@ -43,7 +43,7 @@ def safe_history_text(question,intent):
         return "[restricted request omitted]"
     return question[:500]
 
-def advance(old: Memory, question: str, understood: dict, status: str) -> Memory:
+def advance(old: Memory, question: str, understood: dict, status: str, *, stabilized=False) -> Memory:
     intent=understood["intent"]
     active=old.get("active",{})
     pending=""
@@ -70,11 +70,21 @@ def advance(old: Memory, question: str, understood: dict, status: str) -> Memory
             # explicitly anchored retry. Denied requests are not retryable.
             if status not in {"denied","out_of_scope"} and not _PRIVATE.search(question):
                 failed_topic={"turn":turn,"question":safe_history_text(question,intent)}
+                if stabilized:
+                    # Previously validated intent only. No result fields,
+                    # citations, generated SQL, policy thresholds or errors.
+                    request_scope={k:understood[k] for k in ("intent","resolved_question","db_question","doc_question","report_format","entities","semantic") if understood.get(k)}
+                    if _PRIVATE.search(str(request_scope)):
+                        request_scope={}
+                    if request_scope:
+                        failed_topic["request_scope"]=request_scope
     elif intent=="CLARIFICATION":
         # Preserve verified source context only for an explicit ambiguous
         # follow-up, not for a failed query or an unrelated clarification.
         if understood.get("followup"):
             pending_scope=active or old.get("pending_scope",{})
+            if stabilized:
+                failed_topic=old.get("failed_topic",{})
         active={}
         pending=question[:2000]
     elif intent=="OUT_OF_SCOPE":

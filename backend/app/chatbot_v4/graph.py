@@ -26,12 +26,13 @@ def one_node(name,func):
     return g.compile()
 
 class Chatbot:
-    def __init__(self,saver,gateway=None,engine_factory=TextToSQLEngine,retriever=rag.retrieve,settings_factory=get_settings,clock=date.today,advanced=None):
+    def __init__(self,saver,gateway=None,engine_factory=TextToSQLEngine,retriever=rag.retrieve,settings_factory=get_settings,clock=date.today,advanced=None,stabilized=None):
         # Production/default engine always uses the new gates. Injected
         # legacy fixture adapters keep their original test contract; tests
         # of the new path explicitly enable advanced=True.
         self.advanced=(engine_factory is TextToSQLEngine) if advanced is None else bool(advanced)
-        self.gateway=ResilientGateway(gateway or OpenRouterGateway(), min_interval=1.0 if gateway is None else 0.0)
+        self.stabilized=(engine_factory is TextToSQLEngine) if stabilized is None else bool(stabilized)
+        self.gateway=ResilientGateway(gateway or OpenRouterGateway(), min_interval=2.0 if self.stabilized else (1.0 if gateway is None else 0.0))
         self.memory=ConversationMemory(saver)
         self.engine_factory=(lambda: TextToSQLEngine(gateway=self.gateway)) if engine_factory is TextToSQLEngine else engine_factory
         self.retriever=retriever
@@ -41,12 +42,12 @@ class Chatbot:
 
     def nlu(self,s):
         start=monotonic()
-        u,calls=understand(s["question"],s.get("memory",{}),self.gateway,self.clock().isoformat(),role=s["role"])
+        u,calls=understand(s["question"],s.get("memory",{}),self.gateway,self.clock().isoformat(),role=s["role"],stabilized=self.stabilized)
         return {"understanding":u.model_dump(),"usage":{"nlu_calls":calls,"nlu_ms":round((monotonic()-start)*1000,2)}}
 
     def db(self,s):
         start=monotonic()
-        result=database_advanced(s,self.gateway,self.engine_factory) if self.advanced else database(s,self.engine_factory)
+        result=database_advanced(s,self.gateway,self.engine_factory,risk_based=self.stabilized) if self.advanced else database(s,self.engine_factory)
         return {"db":dict(result,elapsed_ms=round((monotonic()-start)*1000,2))}
 
     def doc(self,s):
@@ -62,7 +63,7 @@ class Chatbot:
 
     def orchestrate(self,s):
         """Compile eight public intents into a finite trusted tool plan."""
-        understanding,audit=review_intent(s,self.gateway,self.clock().isoformat())
+        understanding,audit=review_intent(s,self.gateway,self.clock().isoformat(),stabilized=self.stabilized)
         return {"understanding":understanding,"intent_audit":audit,
                 "execution_plan":plan_execution(understanding,audit),
                 "workflow_cursor":0,"halt_pipeline":False,"reference_date":self.clock().isoformat()}
@@ -168,7 +169,7 @@ class Chatbot:
                 memory_status="ok"  # source scope only; conclusion remains partial
             if u["intent"]=="REPORT_GENERATION" and db.get("status")=="ok":
                 memory_status="ok"  # verified scope remains usable even if rendering fails
-            self.memory.save(key,advance(mem,question,u,memory_status))
+            self.memory.save(key,advance(mem,question,u,memory_status,stabilized=self.stabilized))
             return {"thread_id":str(tid),"intent":u["intent"],"language":u["language"],"resolved_question":u["resolved_question"],"status":state["status"],"answer":state["answer"],
                     "data":db.get("rows",[]),"columns":db.get("columns",[]),"citations":doc.get("citations",[]),"report":state.get("report"),
                     "verification":{"database":db.get("verification"),"document":doc.get("assurance"),"db_status":db.get("status"),"doc_status":doc.get("status"),"db_failure_kind":db.get("failure_kind"),"doc_failure_kind":doc.get("failure_kind"),"comparison":state.get("comparison"),"intent_audit":state.get("intent_audit"),"execution_plan":state.get("execution_plan")},

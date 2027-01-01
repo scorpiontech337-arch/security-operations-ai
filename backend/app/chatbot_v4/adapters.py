@@ -72,12 +72,22 @@ def documents(state,gateway,retriever=rag.retrieve,settings_factory=get_settings
         return {"status":"error","citations":[],"usage":0,"failure_kind":_failure_kind(exc)}
 
 
-def database_advanced(state,gateway,engine_factory=TextToSQLEngine):
+_RELATIONAL_REPAIR = (
+    " Preserve the original population, filters and requested output. Use the actual "
+    "authorized catalog relationships and recorded events. Do not add state or status "
+    "filters unless requested. An absent association means no matching relationship; "
+    "actual occurrences use event timestamps, not status labels. For simultaneous intervals "
+    "use interval intersection, and for per-group counts retain zero-member groups and ties. "
+    "Apply only the rules relevant to the requested facts."
+)
+
+def database_advanced(state,gateway,engine_factory=TextToSQLEngine,*,risk_based=False):
     """One bounded V4 retry, always re-entering the original authorized V3 engine."""
-    from .verification import review_sql,safe_repair
+    from .verification import review_sql,safe_repair,requires_semantic_review
     q=state["understanding"]["db_question"]
     original=state
     calls=0
+    semantic_repair=False
     for attempt in range(2):
         try:
             outcome=engine_factory().ask(q,role=Role(state["role"]),business_user_id=state.get("business_user_id"))
@@ -88,11 +98,27 @@ def database_advanced(state,gateway,engine_factory=TextToSQLEngine):
             def ask(self,*args,**kwargs):return outcome
         candidate=database(state, Captured)
         if candidate["status"]!="ok":
-            if attempt==0 and candidate.get("failure_kind")=="query_validation" and outcome.sql:
+            if attempt==0 and ((candidate.get("failure_kind")=="query_validation" and outcome.sql)
+                    or (risk_based and candidate.get("failure_kind")=="clarification_required" and outcome.sql)):
                 # A fresh attempt may correct a projection/alias mismatch.
                 # Do not use untrusted raw engine errors or weaken validation.
                 q=original["understanding"]["db_question"]+" Return explicitly named output columns matching the requested projection."
+                if risk_based:
+                    # Query validation identified a concrete failed candidate.
+                    # The reviewer can see related schema but not result rows.
+                    calls+=1
+                    proposed=review_sql(original,outcome,gateway)
+                    if proposed and proposed.verdict=="revise" and safe_repair(original,proposed.correction,strict_literals=True):
+                        q=proposed.correction
+                    # Any modified request must be reviewed against the original
+                    # even if the newly generated SQL is structurally simple.
+                    semantic_repair=True
+                    q+=_RELATIONAL_REPAIR
                 continue
+            return dict(candidate,semantic_review_calls=calls)
+        if risk_based and not semantic_repair and not requires_semantic_review(original,outcome):
+            candidate["verification"]=dict(candidate["verification"],semantic_review="not_required_simple_query",
+                semantic_retry=attempt,structural_assurance=candidate["verification"].get("assurance"))
             return dict(candidate,semantic_review_calls=calls)
         calls+=1
         review=review_sql(original,outcome,gateway)
@@ -100,12 +126,15 @@ def database_advanced(state,gateway,engine_factory=TextToSQLEngine):
             candidate["verification"]=dict(candidate["verification"],semantic_review="model_reviewed",
                 semantic_retry=attempt,structural_assurance=candidate["verification"].get("assurance"))
             return dict(candidate,semantic_review_calls=calls)
-        if attempt==0 and review and review.verdict=="revise" and safe_repair(original,review.correction):
-            q=review.correction
+        if attempt==0 and review and review.verdict=="revise" and (safe_repair(original,review.correction,strict_literals=risk_based) or risk_based):
+            q=review.correction if safe_repair(original,review.correction,strict_literals=risk_based) else original["understanding"]["db_question"]
+            if risk_based:q+=_RELATIONAL_REPAIR
+            semantic_repair=True
             # The original user query, not the proposed repair alone, is
             # authoritative for the second independent SQL review.
             continue
         return {"status":"unverified","rows":[],"columns":[],"usage":candidate.get("usage",{}),
                 "failure_kind":"semantic_review","semantic_review_calls":calls,
-                "verification":{"verified":False,"assurance":"semantic_review_failed"}}
+                "verification":{"verified":False,"assurance":"semantic_review_failed",
+                    "review_verdict":review.verdict if review else "unavailable","review_reason":review.reason if review else "other"}}
     return {"status":"unverified","rows":[],"columns":[],"usage":{},"failure_kind":"semantic_review","semantic_review_calls":calls}

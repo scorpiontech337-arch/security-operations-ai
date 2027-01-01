@@ -11,6 +11,7 @@ import re
 from .contracts import Understanding, SemanticScope
 from .semantics import reconcile, preserve
 from .knowledge import vocabulary
+from app.workflows.language import detect_language
 
 log = logging.getLogger(__name__)
 _NUM = re.compile(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)")
@@ -123,7 +124,33 @@ def _numbers_valid(result, source):
     return all(n in allowed for n in _NUM.findall(combined))
 
 
-def understand(question, memory, gateway, reference_date, role=None, proposed=None):
+_STABILIZED = """
+Additional routing fields: request_context (boolean), execution_mode
+(direct, independent, policy_first), export_requested (boolean).
+Use request_context=true only when the CURRENT message explicitly refers to the immediately
+failed validated request scope (not its data/results). Set followup=true and context_turn=null.
+Re-query the source; do not assume it succeeded. A bare ambiguous reference still clarifies.
+A partitive reference to members of a previous set inherits all previous filters even when
+the entity is repeated. Treat a new date/output alone as a modification, not a reset, when
+the user refers to that set. On independent requests start fresh.
+A policy-dependent actual-world count/list/violation requires HYBRID_QUERY even if the prior
+turn was a document question. Reconstruct the policy document query from that topic and the
+database population separately. Select policy_first only for record filtering/violations
+requiring a rule before data selection. If the user asks for actual metric(s) and comparison
+to a policy, use independent. If every/all/each group must be shown with its actual count,
+the query must preserve the complete population including zero-member groups and must
+not filter to violations before comparing. In that case execution_mode=independent.
+Never guess a threshold. Single-source requests have direct mode.
+For a standalone export, REPORT_GENERATION with a complete db_question and requested
+format is sufficient; do not require earlier results. For hybrid export, set export_requested.
+Use clear conventional domain terminology when translating actual events and time intervals:
+attendance clock-in/clock-out events are distinct from assigned/deployed status; a current
+scheduled interval implies both start and end boundaries. Preserve meaning rather than
+inventing table/column names. When an event has not occurred, retain the absence condition.
+Return language according to CURRENT script; Latin-script Urdu is roman_urdu, not urdu.
+"""
+
+def understand(question, memory, gateway, reference_date, role=None, proposed=None, stabilized=False):
     q=question.strip()
     active=memory.get("active") or {}
     recent=memory.get("recent") or []
@@ -145,7 +172,7 @@ def understand(question, memory, gateway, reference_date, role=None, proposed=No
     try:
         if proposed is None:
             body=gateway.chat(task="routing", messages=[
-                {"role":"system","content":_SYSTEM},
+                {"role":"system","content":_SYSTEM+(_STABILIZED if stabilized else "")},
                 {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
             ], structured=True)
             decoded=_json(body["choices"][0]["message"]["content"])
@@ -160,11 +187,26 @@ def understand(question, memory, gateway, reference_date, role=None, proposed=No
         return _clarify(q,"urdu" if re.search(r"[\u0600-\u06ff]",q) else "english"),1
 
     lang=result.language
+    if stabilized:
+        detected=detect_language(q)
+        # Use the existing language detector as a script check; English-like
+        # mixed text may still require the model's Roman Urdu interpretation.
+        if detected in {"urdu","roman_urdu"} or (lang=="urdu" and detected!="urdu"):
+            result.language=lang=detected if detected!="english" or lang!="urdu" else "roman_urdu"
+        if result.request_context:
+            if not result.followup or result.context_turn is not None or not failed.get("request_scope") or result.retry_topic:
+                return _clarify(q,lang),1
+            context=failed["request_scope"]
+        if result.intent!="HYBRID_QUERY":
+            result.execution_mode="direct"
+            result.export_requested=False
     if result.context_turn is not None:
         matches=[t for t in topics if t.get("turn")==result.context_turn]
         if not result.followup or len(matches)!=1:
             return _clarify(q,lang),1
         context=matches[0]
+    if result.request_context and not stabilized:
+        return _clarify(q,lang),1
     if result.retry_topic:
         if not result.followup or not failed or result.context_turn is not None:
             return _clarify(q,lang),1
