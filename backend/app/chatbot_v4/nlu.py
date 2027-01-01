@@ -123,7 +123,7 @@ def _numbers_valid(result, source):
     return all(n in allowed for n in _NUM.findall(combined))
 
 
-def understand(question, memory, gateway, reference_date, role=None):
+def understand(question, memory, gateway, reference_date, role=None, proposed=None):
     q=question.strip()
     active=memory.get("active") or {}
     recent=memory.get("recent") or []
@@ -143,11 +143,14 @@ def understand(question, memory, gateway, reference_date, role=None):
              "verified_topics":topics,"failed_topic_request_only":failed,
              "business_vocabulary":vocabulary(role)}
     try:
-        body=gateway.chat(task="routing", messages=[
-            {"role":"system","content":_SYSTEM},
-            {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
-        ], structured=True)
-        decoded=_json(body["choices"][0]["message"]["content"])
+        if proposed is None:
+            body=gateway.chat(task="routing", messages=[
+                {"role":"system","content":_SYSTEM},
+                {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
+            ], structured=True)
+            decoded=_json(body["choices"][0]["message"]["content"])
+        else:
+            decoded=proposed
         if not isinstance(decoded,dict):
             return _clarify(q),1
         result=Understanding.model_validate(decoded)

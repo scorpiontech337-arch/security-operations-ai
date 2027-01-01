@@ -70,3 +70,42 @@ def documents(state,gateway,retriever=rag.retrieve,settings_factory=get_settings
     except Exception as exc:
         log.warning("V4 document adapter error: %s",type(exc).__name__)
         return {"status":"error","citations":[],"usage":0,"failure_kind":_failure_kind(exc)}
+
+
+def database_advanced(state,gateway,engine_factory=TextToSQLEngine):
+    """One bounded V4 retry, always re-entering the original authorized V3 engine."""
+    from .verification import review_sql,safe_repair
+    q=state["understanding"]["db_question"]
+    original=state
+    calls=0
+    for attempt in range(2):
+        try:
+            outcome=engine_factory().ask(q,role=Role(state["role"]),business_user_id=state.get("business_user_id"))
+        except Exception as exc:
+            return {"status":"error","rows":[],"columns":[],"usage":{},"failure_kind":_failure_kind(exc),"semantic_review_calls":calls}
+        # Reuse existing projection and RBAC outcome handling without executing again.
+        class Captured:
+            def ask(self,*args,**kwargs):return outcome
+        candidate=database(state, Captured)
+        if candidate["status"]!="ok":
+            if attempt==0 and candidate.get("failure_kind")=="query_validation" and outcome.sql:
+                # A fresh attempt may correct a projection/alias mismatch.
+                # Do not use untrusted raw engine errors or weaken validation.
+                q=original["understanding"]["db_question"]+" Return explicitly named output columns matching the requested projection."
+                continue
+            return dict(candidate,semantic_review_calls=calls)
+        calls+=1
+        review=review_sql(original,outcome,gateway)
+        if review and review.verdict=="accept" and review.reason=="none" and not review.correction:
+            candidate["verification"]=dict(candidate["verification"],semantic_review="model_reviewed",
+                semantic_retry=attempt,structural_assurance=candidate["verification"].get("assurance"))
+            return dict(candidate,semantic_review_calls=calls)
+        if attempt==0 and review and review.verdict=="revise" and safe_repair(original,review.correction):
+            q=review.correction
+            # The original user query, not the proposed repair alone, is
+            # authoritative for the second independent SQL review.
+            continue
+        return {"status":"unverified","rows":[],"columns":[],"usage":candidate.get("usage",{}),
+                "failure_kind":"semantic_review","semantic_review_calls":calls,
+                "verification":{"verified":False,"assurance":"semantic_review_failed"}}
+    return {"status":"unverified","rows":[],"columns":[],"usage":{},"failure_kind":"semantic_review","semantic_review_calls":calls}

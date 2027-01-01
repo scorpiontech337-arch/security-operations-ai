@@ -94,3 +94,10 @@ class Turn(TypedDict,total=False):
     report: dict
     comparison: dict | None
     usage: dict
+    execution_plan: dict
+    intent_audit: dict
+    policy_rule: dict
+    hybrid_assurance: dict
+    workflow_cursor: int
+    halt_pipeline: bool
+    reference_date: str
