@@ -36,6 +36,14 @@ def respond(state,gateway):
     u=state["understanding"];intent=u["intent"];t=_TEXT[u["language"]]
     db,doc=state.get("db") or {},state.get("doc") or {}
     report=state.get("report") or {};usage=dict(state.get("usage",{}))
+    if intent=="GENERAL_CHAT" and u.get("recall"):
+        history=(state.get("memory") or {}).get("history",[])
+        labels={"english":"Conversation topics (requests, not verified answers):",
+                "roman_urdu":"Ab tak ke conversation topics (sawalat, verified jawab nahi):",
+                "urdu":"اب تک کی گفتگو کے موضوعات (سوالات، تصدیق شدہ جوابات نہیں):"}
+        lines=[f'{item["turn"]}. {item["question"]} ({item["status"]})' for item in history]
+        return {"answer":labels[u["language"]]+("\n"+"\n".join(lines) if lines else " — 0"),
+                "status":"ok","usage":usage}
     if intent in {"GENERAL_CHAT","HELP","CLARIFICATION","OUT_OF_SCOPE"}:
         key={"GENERAL_CHAT":"greet","HELP":"help","CLARIFICATION":"clarify","OUT_OF_SCOPE":"out"}[intent]
         # The NLU model generates a fresh social/help/clarification response

@@ -34,7 +34,7 @@ class Chatbot:
 
     def nlu(self,s):
         start=monotonic()
-        u,calls=understand(s["question"],s.get("memory",{}),self.gateway,self.clock().isoformat())
+        u,calls=understand(s["question"],s.get("memory",{}),self.gateway,self.clock().isoformat(),role=s["role"])
         return {"understanding":u.model_dump(),"usage":{"nlu_calls":calls,"nlu_ms":round((monotonic()-start)*1000,2)}}
 
     def db(self,s):
