@@ -46,9 +46,17 @@ def reconcile(current, proposed, prior=None):
         seen.add(item.key)
         del constraints[item.key]
     for item in proposed.constraints:
-        if item.key in seen or not sourced(item.evidence,current):
-            raise ValueError("Unanchored or duplicate constraint")
+        if item.key in seen:
+            raise ValueError("Duplicate constraint")
         seen.add(item.key)
+        inherited=constraints.get(item.key)
+        # Some providers echo an inherited slot rather than returning a pure
+        # delta. Accept only an exact semantic/provenance echo without changing
+        # the prior value; a changed condition still requires CURRENT evidence.
+        if inherited and normalize(item.meaning)==normalize(inherited["meaning"]) and normalize(item.evidence)==normalize(inherited["evidence"]):
+            continue
+        if not sourced(item.evidence,current):
+            raise ValueError("Unanchored constraint")
         constraints[item.key] = dict(item.model_dump(),meaning=grounded_meaning(item.meaning,item.evidence))
     if len(constraints)>16:
         raise ValueError("Excessive scope")

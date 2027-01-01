@@ -124,3 +124,10 @@ def test_inferred_implementation_literal_in_scope_not_forwarded():
     assert u.intent=="TEXT_TO_SQL"
     assert u.semantic.constraints[0].meaning=="available"
     assert "status = 1" not in u.db_question
+
+def test_provider_echoed_prior_constraint_is_idempotent_not_an_edit():
+    old=reconcile("List broken assets",SemanticScope(**scope("assets","assets",[item("condition","broken","broken")])))
+    same=reconcile("Show their names",SemanticScope(**scope("assets","their",[item("condition","broken","broken")])),old)
+    assert same==old
+    with pytest.raises(ValueError):
+        reconcile("Show their names",SemanticScope(**scope(constraints=[item("condition","working","broken")])),old)
