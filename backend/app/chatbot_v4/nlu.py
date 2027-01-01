@@ -171,6 +171,14 @@ def understand(question, memory, gateway, reference_date, role=None):
     if result.recall and result.intent!="GENERAL_CHAT":
         return _clarify(q,lang),1
     if result.intent in _DATA_INTENTS:
+        # A structured provider sometimes echoes the exact canonical
+        # request in an unused source field. Drop only a byte-identical
+        # duplicate; distinct cross-source requests remain invalid.
+        if result.semantic is not None:
+            if result.intent=="TEXT_TO_SQL" and result.doc_question==result.db_question==result.resolved_question:
+                result.doc_question=""
+            elif result.intent=="TEXT_TO_DOCUMENTS" and result.db_question==result.doc_question==result.resolved_question:
+                result.db_question=""
         if (result.intent in _DB_INTENTS) != bool(result.db_question):
             return _clarify(q,lang),1
         if (result.intent in _DOC_INTENTS) != bool(result.doc_question):

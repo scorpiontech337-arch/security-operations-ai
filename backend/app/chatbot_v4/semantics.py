@@ -40,11 +40,23 @@ def reconcile(current, proposed, prior=None):
         raise ValueError("Population evidence without population")
     constraints = {c["key"]:dict(c) for c in prior.get("constraints",[])}
     seen=set()
+    replacements={c.key:c for c in proposed.constraints}
     for item in proposed.remove:
-        if item.key in seen or item.key not in constraints or not sourced(item.evidence,current):
-            raise ValueError("Unanchored or duplicate removal")
+        if item.key in seen or item.key not in constraints:
+            raise ValueError("Unknown or duplicate removal")
         seen.add(item.key)
+        replacement=replacements.get(item.key)
+        if replacement is not None:
+            # Remove+replace is an atomic update when the replacement has
+            # current evidence. The old removal's text adds no authority.
+            if not sourced(replacement.evidence,current):
+                raise ValueError("Unanchored replacement")
+            continue
+        if not sourced(item.evidence,current):
+            raise ValueError("Unanchored removal")
         del constraints[item.key]
+    removed_only=seen-set(replacements)
+    seen=set(removed_only)
     for item in proposed.constraints:
         if item.key in seen:
             raise ValueError("Duplicate constraint")

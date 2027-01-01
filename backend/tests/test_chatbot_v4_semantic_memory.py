@@ -131,3 +131,15 @@ def test_provider_echoed_prior_constraint_is_idempotent_not_an_edit():
     assert same==old
     with pytest.raises(ValueError):
         reconcile("Show their names",SemanticScope(**scope(constraints=[item("condition","working","broken")])),old)
+
+def test_replacement_with_redundant_removal_is_atomic():
+    old=reconcile("List broken assets",SemanticScope(**scope("assets","assets",[item("condition","broken","broken")])))
+    new=reconcile("Working instead",SemanticScope(**scope(constraints=[item("condition","working","Working")],remove=[dict(key="condition",evidence="broken")])),old)
+    assert [x["meaning"] for x in new["constraints"]]==["working"]
+
+def test_exact_unused_source_echo_normalized_only_for_structured_request():
+    p=structured("Count assets",scope("assets","assets"))
+    p["doc_question"]=p["db_question"]
+    assert understand("Count assets",{},Gateway(p),DATE)[0].intent=="TEXT_TO_SQL"
+    p["doc_question"]="What is the asset policy?"
+    assert understand("Count assets",{},Gateway(p),DATE)[0].intent=="CLARIFICATION"
