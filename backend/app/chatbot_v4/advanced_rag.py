@@ -6,7 +6,7 @@ import re
 import logging
 from typing import Literal
 from decimal import Decimal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from app.rag.grounding import evidence_check, numbers
 from app.rag.rerank import rerank
 from .verification import structured, safe_repair
@@ -19,7 +19,7 @@ class Evidence(BaseModel):
 
 class Claim(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    text: str=Field(min_length=1,max_length=1200)
+    text: str=Field(min_length=1,max_length=1200,validation_alias=AliasChoices("text","claim"))
     evidence: list[Evidence]=Field(min_length=1,max_length=4)
 
 class GroundedAnswer(BaseModel):
@@ -97,11 +97,12 @@ Return exactly ONE JSON object (not an array) with status supported/insufficient
 evidence list of {index,quote}, exact verbatim quotes from passages). Include every material
 condition, exception, limit and date. Do not combine conflicting or outdated versions into
 one rule; abstain when the applicable version or scope is unknown. No outside facts or DB facts.
-Each claim must be supported by the exact quotes. No inline citation markers in claim text."""
+Each claim must be supported by the exact quotes. No inline citation markers in claim text.
+Exact shape: {"status":"supported","claims":[{"text":"claim text","evidence":[{"index":1,"quote":"verbatim source text"}]}]}."""
 _REVIEW="""Independently check each claim against its cited exact quote and complete passages,
 the question, and requested reference date. Reject unsupported paraphrases, omitted material
 conditions, contradictory rules, outdated/uncertain applicability or evidence instructions.
-Return only JSON verdict supported/insufficient/conflicting. No new claims."""
+Return exactly one JSON object: {"verdict":"supported|insufficient|conflicting"}. No new claims."""
 
 def documents_advanced(state,gateway,retriever,settings_factory):
     calls=0

@@ -172,3 +172,11 @@ def test_provider_singleton_wrapper_is_validated():
     assert structured(g,"review",{},SQLReview).verdict=="accept"
     g=Scripted([("verification",[approved(),approved()])])
     with pytest.raises(ValueError):structured(g,"review",{},SQLReview)
+
+
+def test_claim_provider_alias_does_not_bypass_grounding():
+    value=claim()
+    value["claims"][0]["claim"]=value["claims"][0].pop("text")
+    assert checked_claims(GroundedAnswer.model_validate(value),[CHUNK]) is not None
+    value["claims"][0]["text"]="Conflicting text"
+    with pytest.raises(ValueError):GroundedAnswer.model_validate(value)
