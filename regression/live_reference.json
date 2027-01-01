@@ -1,0 +1,31 @@
+{
+  "suite_id": "human-conversation-20-v1",
+  "model": "gemini-3.1-flash-lite",
+  "role": "admin",
+  "as_of": "2027-01-01",
+  "dataset_sha256": "29553b2a9f4634b5140381367a62b58657869a0c199ce65150bb0fac115897f2",
+  "commit": "7104525f3c81fd1fd4426ba6561f9564dba93682",
+  "database": "read-only SQLite shadow of MySQL dump; Qdrant unavailable",
+  "cases": {
+    "1": "PASS",
+    "2": "PASS",
+    "3": "PASS",
+    "4": "PASS",
+    "5": "PASS",
+    "6": "PASS",
+    "7": "PARTIAL",
+    "8": "FAIL",
+    "9": "PASS",
+    "10": "PARTIAL",
+    "11": "FAIL",
+    "12": "FAIL",
+    "13": "FAIL",
+    "14": "PARTIAL",
+    "15": "FAIL",
+    "16": "BLOCKED",
+    "17": "PARTIAL",
+    "18": "BLOCKED",
+    "19": "BLOCKED",
+    "20": "FAIL"
+  }
+}
