@@ -36,6 +36,14 @@ def respond(state,gateway):
     u=state["understanding"];intent=u["intent"];t=_TEXT[u["language"]]
     db,doc=state.get("db") or {},state.get("doc") or {}
     report=state.get("report") or {};usage=dict(state.get("usage",{}))
+    if intent=="GENERAL_CHAT" and u.get("recall"):
+        history=(state.get("memory") or {}).get("history",[])
+        labels={"english":"Conversation topics (requests, not verified answers):",
+                "roman_urdu":"Ab tak ke conversation topics (sawalat, verified jawab nahi):",
+                "urdu":"اب تک کی گفتگو کے موضوعات (سوالات، تصدیق شدہ جوابات نہیں):"}
+        lines=[f'{item["turn"]}. {item["question"]} ({item["status"]})' for item in history]
+        return {"answer":labels[u["language"]]+("\n"+"\n".join(lines) if lines else " — 0"),
+                "status":"ok","usage":usage}
     if intent in {"GENERAL_CHAT","HELP","CLARIFICATION","OUT_OF_SCOPE"}:
         key={"GENERAL_CHAT":"greet","HELP":"help","CLARIFICATION":"clarify","OUT_OF_SCOPE":"out"}[intent]
         # The NLU model generates a fresh social/help/clarification response
@@ -51,8 +59,21 @@ def respond(state,gateway):
         sections.append(t["doc"]+": "+(doc["answer"] if doc.get("status")=="ok" else t["unavailable"]))
     comparison=None
     if intent=="HYBRID_QUERY":
-        comparison=compare(state)
-        if comparison:
+        hybrid=state.get("hybrid_assurance") or {}
+        comparison=hybrid.get("comparison")
+        if hybrid.get("status")=="compared" and comparison:
+            labels={"english":"Policy comparison","roman_urdu":"Policy ka muqabla","urdu":"پالیسی کا موازنہ"}
+            sections.append(f'{labels[u["language"]]}: {comparison["met_count"]}/{comparison["total"]} groups meet the {comparison["direction"]} threshold {comparison["threshold"]}. '+ " ".join(f"[{i}]" for i in comparison["citation_indices"]))
+            status="ok"
+        elif hybrid.get("status")=="policy_filtered_query" and db.get("status")==doc.get("status")=="ok":
+            comparison={"kind":"policy_filtered_query","citation_indices":hybrid["citation_indices"]}
+            labels={"english":"Database selection uses the cited policy rule.","roman_urdu":"Database selection cited policy rule par based hai.","urdu":"ڈیٹا بیس کا انتخاب حوالہ شدہ پالیسی پر مبنی ہے۔"}
+            sections.append(labels[u["language"]]+" "+" ".join(f"[{i}]" for i in hybrid["citation_indices"]))
+            status="ok"
+        else:
+            # Legacy comparison remains for older injected fixture graphs.
+            comparison=compare(state) if not state.get("execution_plan") else None
+        if comparison and comparison.get("kind")=="scalar_policy_threshold":
             actual,threshold,gap=(comparison[k] for k in ("actual","threshold","gap"))
             bound=comparison["direction"]
             cites=" ".join(f"[{i}]" for i in comparison["citation_indices"])
@@ -64,9 +85,12 @@ def respond(state,gateway):
             else:
                 conclusion=f"Verified comparison: actual count {actual}; {bound} policy threshold {threshold}. "+("Threshold met." if met else f"Threshold not met; {'shortfall' if bound=='minimum' else 'excess'} of {gap}.")+f" {cites}"
             sections.append(conclusion);status="ok"
-        else:
+        elif not comparison:
             sections.append(t["partial"])
             status="partial" if "ok" in {db.get("status"),doc.get("status")} else "error"
+        if report:
+            sections.append(t["report"] if report.get("status")=="ok" else t["report_error"])
+            if report.get("status")!="ok" and status=="ok":status="partial"
     elif intent=="REPORT_GENERATION":
         sections.append(t["report"] if report.get("status")=="ok" else t["report_error"])
         status="ok" if report.get("status")=="ok" else "partial" if db.get("status")=="ok" else "error"

@@ -8,7 +8,9 @@ the wording of particular business requests.
 import json
 import logging
 import re
-from .contracts import Understanding
+from .contracts import Understanding, SemanticScope
+from .semantics import reconcile, preserve
+from .knowledge import vocabulary
 
 log = logging.getLogger(__name__)
 _NUM = re.compile(r"(?<!\w)\d+(?:[.,]\d+)*(?!\w)")
@@ -35,8 +37,26 @@ db_question, doc_question (standalone natural-language English requests, no SQL;
 report_format (csv, xlsx, pdf, table);
 clarification (brief in the current user's language);
 reply (brief in current user's language for GENERAL_CHAT, HELP, CLARIFICATION or OUT_OF_SCOPE, otherwise empty);
-entities (list of strings).
-Empty optional strings/lists must not be null.
+entities (list of strings);
+semantic (object with population, population_evidence, constraints and remove; null for non-data);
+context_turn (integer identifying a verified topic from memory, or null);
+recall (true only for a request about the conversation itself, under GENERAL_CHAT);
+retry_topic (true only for an explicit retry of the immediately failed topic).
+For semantic.constraints, return objects {key, meaning, evidence}. The key is a stable generic
+snake_case slot for a user-stated condition, meaning is its natural English interpretation, and
+evidence is an exact non-empty substring of CURRENT (including Roman Urdu if used).
+Only return new or explicitly changed constraints; inherited constraints are merged by trusted code.
+For semantic.remove, return {key, evidence} only when CURRENT explicitly removes that prior condition.
+population is the requested entity set, excluding output format or filters; population_evidence
+quotes the exact CURRENT span for a new/changed population. On follow-ups leave population empty
+unless explicitly changed. Use distinct keys for different conditions, reuse prior keys for a
+replacement. Include time range, negation, status, inclusion/exclusion, scope and other limitations.
+Do not put new inferred conditions into scope. A missing source span means clarify, never invent.
+In meaning and population use conceptual human-language terms only. Never include schema
+column names, SQL predicates, numeric status codes or physical implementation hints from the
+vocabulary. Never expand calendar phrases into dates. If a translation would require a new
+numeric literal, retain the user's exact source words instead.
+Empty optional strings/lists, including nested semantic lists, must be empty strings or arrays rather than null.
 
 Choose GENERAL_CHAT for social conversation, HELP for the assistant's capabilities,
 TEXT_TO_SQL for business database facts, TEXT_TO_DOCUMENTS for facts or procedures requiring
@@ -52,8 +72,20 @@ verified source scope or answers an immediately pending clarification. A complet
 question starts a new topic even if it shares a subject with an earlier turn. For a follow-up,
 preserve relevant entity, identity, date, negation, population, filters and aggregation grain;
 replace only the constraints the user changes. The followup flag must be true only when
-previous context is actually needed. A reference without sufficient verified scope needs
-clarification, not a broad guess. Do not treat failed queries as verified data.
+previous context is actually needed. A reference without sufficient verified scope needs clarification, not a broad guess.
+Use context_turn only for a clearly identified previous verified topic; if multiple topics could
+fit, clarify. An explicitly requested retry can use the immediately failed topic as a request,
+never as verified evidence. A request about what the conversation covered uses GENERAL_CHAT
+with recall=true and no data source; the response controller renders remembered user topics.
+Do not treat failed queries as verified data.
+Treat business vocabulary as terminology only, never evidence of requested filters or actual
+results. Provisional vocabulary requires clarification if meanings materially differ; never use
+a status to stand in for a timestamp, actual occurrence or missing relationship. Distinguish
+association from occurrence; preserve zero-member groups unless the user excludes them, and
+distinguish time interval intersection from identical timestamps. Do not introduce filters
+solely because a term appears in the vocabulary. A general current inventory is not necessarily
+an active-only inventory. An explicit policy reference may identify a prior failed document
+request but its contents are unknown; do not invent policy thresholds.
 The checkpoint contains source questions, never previously returned result rows.
 
 When a database request asks to list members of a prior population, change the requested
@@ -91,7 +123,7 @@ def _numbers_valid(result, source):
     return all(n in allowed for n in _NUM.findall(combined))
 
 
-def understand(question, memory, gateway, reference_date):
+def understand(question, memory, gateway, reference_date, role=None, proposed=None):
     q=question.strip()
     active=memory.get("active") or {}
     recent=memory.get("recent") or []
@@ -103,14 +135,22 @@ def understand(question, memory, gateway, reference_date):
         pending=memory.get("pending") or ""
         pending_scope=memory.get("pending_scope") or {}
     context=active or pending_scope
+    topics=memory.get("topics",[])[-12:]
+    failed=memory.get("failed_topic") or {}
     payload={"current":q,"verified_source_context":context,
-             "pending_clarification":pending,"reference_date":reference_date}
+             "pending_clarification":pending,"reference_date":reference_date,
+             "topic_history":memory.get("history",[])[-24:],
+             "verified_topics":topics,"failed_topic_request_only":failed,
+             "business_vocabulary":vocabulary(role)}
     try:
-        body=gateway.chat(task="routing", messages=[
-            {"role":"system","content":_SYSTEM},
-            {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
-        ], structured=True)
-        decoded=_json(body["choices"][0]["message"]["content"])
+        if proposed is None:
+            body=gateway.chat(task="routing", messages=[
+                {"role":"system","content":_SYSTEM},
+                {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
+            ], structured=True)
+            decoded=_json(body["choices"][0]["message"]["content"])
+        else:
+            decoded=proposed
         if not isinstance(decoded,dict):
             return _clarify(q),1
         result=Understanding.model_validate(decoded)
@@ -120,16 +160,36 @@ def understand(question, memory, gateway, reference_date):
         return _clarify(q,"urdu" if re.search(r"[\u0600-\u06ff]",q) else "english"),1
 
     lang=result.language
+    if result.context_turn is not None:
+        matches=[t for t in topics if t.get("turn")==result.context_turn]
+        if not result.followup or len(matches)!=1:
+            return _clarify(q,lang),1
+        context=matches[0]
+    if result.retry_topic:
+        if not result.followup or not failed or result.context_turn is not None:
+            return _clarify(q,lang),1
+        pending=failed.get("question","")
     if result.followup and not (context or pending):
         return _clarify(q,lang),1
+    if result.recall and result.intent!="GENERAL_CHAT":
+        return _clarify(q,lang),1
     if result.intent in _DATA_INTENTS:
+        # A structured provider sometimes echoes the exact canonical
+        # request in an unused source field. Drop only a byte-identical
+        # duplicate; distinct cross-source requests remain invalid.
+        if result.semantic is not None:
+            if result.intent=="TEXT_TO_SQL" and result.doc_question==result.db_question==result.resolved_question:
+                result.doc_question=""
+            elif result.intent=="TEXT_TO_DOCUMENTS" and result.db_question==result.doc_question==result.resolved_question:
+                result.db_question=""
         if (result.intent in _DB_INTENTS) != bool(result.db_question):
             return _clarify(q,lang),1
         if (result.intent in _DOC_INTENTS) != bool(result.doc_question):
             return _clarify(q,lang),1
         if not result.followup and result.intent=="REPORT_GENERATION" and not result.db_question:
             return _clarify(q,lang),1
-        source=q+(" "+json.dumps(context,ensure_ascii=False)+" "+pending if result.followup else "")
+        # Metadata such as turn indices cannot authorize numeric predicates.
+        source=q+(" "+json.dumps({k:v for k,v in context.items() if k!="turn"},ensure_ascii=False)+" "+pending if result.followup else "")
         if not _numbers_valid(result,source):
             return _clarify(q,lang),1
         if any(_SQL.search(v) for v in (result.resolved_question,result.db_question,result.doc_question)):
@@ -144,6 +204,26 @@ def understand(question, memory, gateway, reference_date):
         # routes need their independent source questions.
         if result.intent=="TEXT_TO_SQL":result.db_question=result.resolved_question
         elif result.intent=="TEXT_TO_DOCUMENTS":result.doc_question=result.resolved_question
+        if result.semantic is not None:
+            try:
+                # No prior scope on an independent topic. Preserve prior
+                # semantic slots deterministically for explicitly resolved followups.
+                scope=reconcile(q,result.semantic,context.get("semantic") if result.followup else None)
+                result.semantic=SemanticScope.model_validate(scope)
+                if result.intent in {"TEXT_TO_SQL","TEXT_TO_DOCUMENTS"}:
+                    result.resolved_question=preserve(result.resolved_question,scope)
+                    if result.intent=="TEXT_TO_SQL":
+                        result.db_question=result.resolved_question
+                    else:
+                        result.doc_question=result.resolved_question
+                elif result.intent=="REPORT_GENERATION":
+                    result.db_question=preserve(result.db_question,scope)
+                # Hybrid source-specific planning and cross-source verification
+                # remain separate, so do not copy one scope into both tools.
+                if not _numbers_valid(result,source) or any(_SQL.search(v) or _RESTRICTED.search(v) for v in (result.resolved_question,result.db_question,result.doc_question)):
+                    return _clarify(q,lang),1
+            except (ValueError,TypeError):
+                return _clarify(q,lang),1
         result.reply=""
         result.clarification=""
     else:
